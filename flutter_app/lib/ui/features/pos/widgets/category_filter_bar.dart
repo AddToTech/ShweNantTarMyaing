@@ -18,15 +18,19 @@ class CategoryFilterBar extends ConsumerWidget {
     this.selectedCategoryIdOverride,
     this.selectedCategoryOverride,
     this.selectedSubFilterOverride,
+    this.selectedOriginFilterOverride,
     this.onSelectCategoryItem,
     this.onSelectSubFilter,
+    this.onSelectOriginFilter,
   });
 
   final String? selectedCategoryIdOverride;
   final ProductCategory? selectedCategoryOverride;
   final String? selectedSubFilterOverride;
+  final String? selectedOriginFilterOverride;
   final ValueChanged<CategoryItem?>? onSelectCategoryItem;
   final ValueChanged<String>? onSelectSubFilter;
+  final ValueChanged<String>? onSelectOriginFilter;
 
   static List<String> buildSubFiltersForCategory(
     CategoryItem? catItem,
@@ -89,9 +93,12 @@ class CategoryFilterBar extends ConsumerWidget {
         selectedCategoryOverride ?? filter.selectedCategory;
     final selectedSubFilter =
         selectedSubFilterOverride ?? filter.selectedSubFilter;
+    final selectedOriginFilter =
+        selectedOriginFilterOverride ?? filter.selectedOriginFilter;
 
     final selectCatCallback = onSelectCategoryItem ?? notifier.selectCategoryItem;
     final selectSubCallback = onSelectSubFilter ?? notifier.selectSubFilter;
+    final selectOriginCallback = onSelectOriginFilter ?? notifier.selectOriginFilter;
 
     final catItem = activeCategories
             .where((c) => c.id == selectedCategoryId)
@@ -185,6 +192,36 @@ class CategoryFilterBar extends ConsumerWidget {
         ),
         if (hasSubFilters)
           Container(height: 1, color: AppColors.border),
+
+        // ── Plant Origin filter chips (all categories) ───
+        if (originNames.isNotEmpty) ...[
+          Container(
+            height: 36,
+            color: AppColors.surface.withValues(alpha: 0.55),
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              itemCount: originNames.length + 1,
+              itemBuilder: (_, i) {
+                if (i == 0) {
+                  return _SubFilterChip(
+                    label: '🌏 မူရင်းအားလုံး',
+                    isSelected: selectedOriginFilter == 'All' ||
+                        selectedOriginFilter == 'အားလုံး',
+                    onTap: () => selectOriginCallback('All'),
+                  );
+                }
+                final originName = originNames[i - 1];
+                return _SubFilterChip(
+                  label: _getSubFilterLabel(originName),
+                  isSelected: selectedOriginFilter == originName,
+                  onTap: () => selectOriginCallback(originName),
+                );
+              },
+            ),
+          ),
+          Container(height: 1, color: AppColors.border),
+        ],
       ],
     );
   }

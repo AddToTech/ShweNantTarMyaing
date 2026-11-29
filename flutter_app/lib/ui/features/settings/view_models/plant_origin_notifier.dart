@@ -9,24 +9,32 @@ import '../../../../domain/models/plant_origin.dart';
 final plantOriginLoadingProvider = StateProvider<bool>((ref) => false);
 
 class PlantOriginNotifier extends Notifier<List<PlantOrigin>> {
+  bool _disposed = false;
+
   @override
   List<PlantOrigin> build() {
-    _loadFromRemote();
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
+    Future.microtask(_loadFromRemote);
     return PlantOriginRepository.kDefaultOrigins;
   }
 
   Future<void> loadOrigins() => _loadFromRemote();
 
   Future<void> _loadFromRemote() async {
+    if (_disposed) return;
     ref.read(plantOriginLoadingProvider.notifier).state = true;
     try {
       final remote = await ref.read(plantOriginRepositoryProvider).getOrigins();
+      if (_disposed) return;
       if (remote.isNotEmpty) {
         state = remote;
       }
     } catch (_) {
     } finally {
-      ref.read(plantOriginLoadingProvider.notifier).state = false;
+      if (!_disposed) {
+        ref.read(plantOriginLoadingProvider.notifier).state = false;
+      }
     }
   }
 

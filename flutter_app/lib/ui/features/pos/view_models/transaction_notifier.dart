@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/services/receipt_printer_service.dart';
 import '../../../../data/mock/mock_products.dart';
 import '../../../../data/repositories/sale_repository.dart';
@@ -7,6 +11,10 @@ import '../../auth/view_models/auth_notifier.dart';
 import '../../inventory/view_models/inventory_notifier.dart';
 import '../../orders/view_models/order_history_notifier.dart';
 import 'cart_notifier.dart';
+
+final receiptPrinterServiceProvider = Provider<ReceiptPrinterService>(
+  (ref) => const ReceiptPrinterService(),
+);
 
 /// State for transactions and hardware printer settings
 class TransactionState {
@@ -42,13 +50,49 @@ class TransactionState {
 }
 
 class TransactionNotifier extends Notifier<TransactionState> {
-  final _printerService = const ReceiptPrinterService();
+  static const String _printerSettingsPrefsKey = 'sitepyoe_printer_settings_v1';
+  bool _hasUserModifiedPrinterSettings = false;
 
   @override
-  TransactionState build() => const TransactionState();
+  TransactionState build() {
+    _hasUserModifiedPrinterSettings = false;
+    unawaited(_loadPrinterSettings());
+    return const TransactionState();
+  }
+
+  Future<void> _loadPrinterSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_printerSettingsPrefsKey);
+      if (raw == null || raw.isEmpty || _hasUserModifiedPrinterSettings) {
+        return;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic> && !_hasUserModifiedPrinterSettings) {
+        final loaded = PrinterSettings.fromJson(decoded);
+        state = state.copyWith(printerSettings: loaded);
+      }
+    } catch (_) {
+      // Safe fallback when SharedPreferences is unavailable (e.g. unit tests)
+    }
+  }
+
+  Future<void> _savePrinterSettings(PrinterSettings settings) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _printerSettingsPrefsKey,
+        jsonEncode(settings.toJson()),
+      );
+    } catch (_) {
+      // Safe fallback when SharedPreferences is unavailable
+    }
+  }
 
   void updatePrinterSettings(PrinterSettings settings) {
+    _hasUserModifiedPrinterSettings = true;
     state = state.copyWith(printerSettings: settings);
+    unawaited(_savePrinterSettings(settings));
   }
 
   void clearLocalTransactions() {
@@ -128,24 +172,24 @@ class TransactionNotifier extends Notifier<TransactionState> {
     }
   }
 
-  /// Print receipt over network ESC/POS thermal printer
+  /// Print receipt over Bluetooth Classic SPP or Network ESC/POS thermal printer
   Future<PrintResult> printReceipt({
     required SaleTransaction transaction,
     PrinterSettings? overrideSettings,
   }) async {
     final settings = overrideSettings ?? state.printerSettings;
+    final printerService = ref.read(receiptPrinterServiceProvider);
     state = state.copyWith(isPrinting: true);
 
     try {
-      final bytes = await _printerService.generateReceiptBytes(
+      final bytes = await printerService.generateSmartReceiptBytes(
         transaction: transaction,
         settings: settings,
       );
 
-      final result = await _printerService.printOverNetwork(
+      final result = await printerService.printBytes(
         bytes: bytes,
-        host: settings.networkIp,
-        port: settings.networkPort,
+        settings: settings,
       );
 
       state = state.copyWith(isPrinting: false, lastPrintResult: result);
@@ -154,6 +198,32 @@ class TransactionNotifier extends Notifier<TransactionState> {
       final errorResult = PrintResult(
         success: false,
         message: 'Printing error: $e',
+      );
+      state = state.copyWith(isPrinting: false, lastPrintResult: errorResult);
+      return errorResult;
+    }
+  }
+
+  /// Print a short test slip verifying connection and Burmese Unicode rendering
+  Future<PrintResult> printTestSlip({
+    PrinterSettings? overrideSettings,
+  }) async {
+    final settings = overrideSettings ?? state.printerSettings;
+    final printerService = ref.read(receiptPrinterServiceProvider);
+    state = state.copyWith(isPrinting: true);
+
+    try {
+      final bytes = await printerService.generateTestBytes(settings: settings);
+      final result = await printerService.printBytes(
+        bytes: bytes,
+        settings: settings,
+      );
+      state = state.copyWith(isPrinting: false, lastPrintResult: result);
+      return result;
+    } catch (e) {
+      final errorResult = PrintResult(
+        success: false,
+        message: 'Test print error: $e',
       );
       state = state.copyWith(isPrinting: false, lastPrintResult: errorResult);
       return errorResult;

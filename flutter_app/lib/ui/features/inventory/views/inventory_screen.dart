@@ -30,6 +30,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
   String _selectedBranch = 'branch_a';
   String _selectedCategoryId = 'all';
   String _selectedSubFilter = 'All';
+  String _selectedOriginFilter = 'All';
   bool _onlyLowStock = false;
   final TextEditingController _searchCtrl = TextEditingController();
 
@@ -312,6 +313,11 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
         );
         if (!matchedSub) return false;
       }
+      if (_selectedOriginFilter != 'All' && _selectedOriginFilter != 'အားလုံး') {
+        if (!item.product.matchesOrigin(_selectedOriginFilter)) {
+          return false;
+        }
+      }
       if (_searchCtrl.text.isNotEmpty) {
         final match = item.product.matchesSearch(
           _searchCtrl.text,
@@ -505,11 +511,14 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
             selectedCategoryOverride:
                 selectedCatItem?.standardCategory ?? ProductCategory.all,
             selectedSubFilterOverride: _selectedSubFilter,
+            selectedOriginFilterOverride: _selectedOriginFilter,
             onSelectCategoryItem: (catItem) => setState(() {
               _selectedCategoryId = catItem?.id ?? 'all';
               _selectedSubFilter = 'All';
             }),
             onSelectSubFilter: (sub) => setState(() => _selectedSubFilter = sub),
+            onSelectOriginFilter: (origin) =>
+                setState(() => _selectedOriginFilter = origin),
           ),
 
           // ── Stat Summary Strip ────────────────────────────────

@@ -50,6 +50,7 @@ CREATE TABLE purchases (
 
   payment_status  purchase_payment_status NOT NULL DEFAULT 'unpaid',
   notes           TEXT,
+  client_request_id VARCHAR(80) UNIQUE,
 
   created_by      UUID REFERENCES users(id) ON DELETE SET NULL,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),

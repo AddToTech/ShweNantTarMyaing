@@ -15,6 +15,7 @@ class PosFilterState {
     this.selectedCategory   = ProductCategory.all,
     this.selectedCategoryId = 'all',
     this.selectedSubFilter  = 'All',
+    this.selectedOriginFilter = 'All',
     this.searchQuery        = '',
     this.selectedBranchId   = 'branch_a',
   });
@@ -22,6 +23,7 @@ class PosFilterState {
   final ProductCategory selectedCategory;
   final String selectedCategoryId;
   final String selectedSubFilter;
+  final String selectedOriginFilter;
   final String searchQuery;
   final String selectedBranchId;
 
@@ -29,15 +31,17 @@ class PosFilterState {
     ProductCategory? selectedCategory,
     String?          selectedCategoryId,
     String?          selectedSubFilter,
+    String?          selectedOriginFilter,
     String?          searchQuery,
     String?          selectedBranchId,
   }) =>
       PosFilterState(
-        selectedCategory:   selectedCategory   ?? this.selectedCategory,
-        selectedCategoryId: selectedCategoryId ?? this.selectedCategoryId,
-        selectedSubFilter:  selectedSubFilter  ?? this.selectedSubFilter,
-        searchQuery:        searchQuery        ?? this.searchQuery,
-        selectedBranchId:   selectedBranchId   ?? this.selectedBranchId,
+        selectedCategory:     selectedCategory     ?? this.selectedCategory,
+        selectedCategoryId:   selectedCategoryId   ?? this.selectedCategoryId,
+        selectedSubFilter:    selectedSubFilter    ?? this.selectedSubFilter,
+        selectedOriginFilter: selectedOriginFilter ?? this.selectedOriginFilter,
+        searchQuery:          searchQuery          ?? this.searchQuery,
+        selectedBranchId:     selectedBranchId     ?? this.selectedBranchId,
       );
 }
 
@@ -77,6 +81,9 @@ class PosFilterNotifier extends Notifier<PosFilterState> {
 
   void selectSubFilter(String sub) =>
       state = state.copyWith(selectedSubFilter: sub);
+
+  void selectOriginFilter(String origin) =>
+      state = state.copyWith(selectedOriginFilter: origin);
 
   void updateSearch(String query) =>
       state = state.copyWith(searchQuery: query);
@@ -148,6 +155,14 @@ final filteredProductsProvider = Provider<List<MockProduct>>((ref) {
               isPlantsCategory: isPlantsCategory,
               originNames: originNamesList,
             ))
+        .toList();
+  }
+
+  // ── Plant Origin filter (applies across any category) ─────
+  if (filter.selectedOriginFilter != 'All' &&
+      filter.selectedOriginFilter != 'အားလုံး') {
+    products = products
+        .where((p) => p.matchesOrigin(filter.selectedOriginFilter))
         .toList();
   }
 

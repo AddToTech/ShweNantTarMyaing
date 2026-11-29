@@ -15,6 +15,11 @@ class PurchaseRepository {
 
   PurchaseRepository({required ApiClient apiClient}) : _apiClient = apiClient;
 
+  static double _parseDouble(dynamic val, {double fallback = 0.0}) {
+    if (val is num) return val.toDouble();
+    return double.tryParse(val?.toString() ?? '') ?? fallback;
+  }
+
   static PurchasePaymentStatus _parsePaymentStatus(dynamic val) {
     final str = val?.toString().toLowerCase() ?? 'unpaid';
     if (str.contains('paid') && !str.contains('un')) return PurchasePaymentStatus.paid;
@@ -22,11 +27,11 @@ class PurchaseRepository {
     return PurchasePaymentStatus.unpaid;
   }
 
-  Purchase _purchaseFromMap(Map<String, dynamic> map) {
+  static Purchase purchaseFromMap(Map<String, dynamic> map) {
     final itemsList = (map['items'] as List? ?? []).map((it) {
       final itemMap = it as Map<String, dynamic>;
-      final qty = (itemMap['quantity'] is num) ? (itemMap['quantity'] as num).toDouble() : double.tryParse(itemMap['quantity']?.toString() ?? '') ?? 1.0;
-      final cost = (itemMap['unit_cost'] is num) ? (itemMap['unit_cost'] as num).toDouble() : double.tryParse(itemMap['unit_cost']?.toString() ?? '') ?? 0.0;
+      final qty = _parseDouble(itemMap['quantity'], fallback: 1.0);
+      final cost = _parseDouble(itemMap['unit_cost'] ?? itemMap['unitCost']);
       final rawApprox = itemMap['approximate_qty'] ?? itemMap['approximateQty'];
       final approxQty = rawApprox is num
           ? rawApprox.toInt()
@@ -54,9 +59,9 @@ class PurchaseRepository {
       vendorName: map['vendor_name']?.toString(),
       purchaseDate: map['purchase_date'] != null ? DateTime.tryParse(map['purchase_date'].toString()) ?? DateTime.now() : DateTime.now(),
       items: itemsList,
-      discount: (map['discount'] is num) ? (map['discount'] as num).toDouble() : 0.0,
-      paidAmount: (map['paid_amount'] is num) ? (map['paid_amount'] as num).toDouble() : 0.0,
-      paymentStatus: _parsePaymentStatus(map['payment_status']),
+      discount: _parseDouble(map['discount']),
+      paidAmount: _parseDouble(map['paid_amount'] ?? map['paidAmount']),
+      paymentStatus: _parsePaymentStatus(map['payment_status'] ?? map['paymentStatus']),
       notes: map['notes']?.toString(),
       createdBy: map['created_by_name']?.toString() ?? map['created_by']?.toString(),
       createdAt: map['created_at'] != null ? DateTime.tryParse(map['created_at'].toString()) ?? DateTime.now() : DateTime.now(),
@@ -82,13 +87,13 @@ class PurchaseRepository {
 
       final data = await _apiClient.get('/purchases', queryParams: queryParams);
       if (data is List) {
-        return data.map((json) => _purchaseFromMap(json as Map<String, dynamic>)).toList();
+        return data.map((json) => purchaseFromMap(json as Map<String, dynamic>)).toList();
       }
     } catch (_) {}
     return const [];
   }
 
-  /// Create purchase order
+  /// Create purchase order (idempotent when [clientRequestId] is provided)
   Future<Purchase> createPurchase({
     required String branchId,
     String? vendorId,
@@ -98,6 +103,7 @@ class PurchaseRepository {
     double paidAmount = 0.0,
     String? notes,
     bool autoApplyToInventory = false,
+    String? clientRequestId,
   }) async {
     final payload = {
       'branchId': resolveBranchUuid(branchId),
@@ -107,6 +113,8 @@ class PurchaseRepository {
       'paidAmount': paidAmount,
       'notes': notes,
       'autoApplyToInventory': autoApplyToInventory,
+      if (clientRequestId != null && clientRequestId.trim().isNotEmpty)
+        'clientRequestId': clientRequestId.trim(),
       'items': items.map((i) => {
         'productId': i.productId,
         'productName': i.productName,
@@ -117,7 +125,7 @@ class PurchaseRepository {
     };
 
     final res = await _apiClient.post('/purchases', body: payload);
-    return _purchaseFromMap(res as Map<String, dynamic>);
+    return purchaseFromMap(res as Map<String, dynamic>);
   }
 
   /// Apply purchase items to inventory
@@ -128,6 +136,11 @@ class PurchaseRepository {
   /// Record payment against purchase balance
   Future<void> recordPayment(String id, double paymentAmount) async {
     await _apiClient.patch('/purchases/$id/pay', body: {'paymentAmount': paymentAmount});
+  }
+
+  /// Delete/void a purchase order and revert stock in backend
+  Future<void> deletePurchase(String id) async {
+    await _apiClient.delete('/purchases/$id');
   }
 }
 

@@ -4,13 +4,15 @@
 // ============================================================
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/services/receipt_printer_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../data/mock/mock_products.dart';
+import '../../pos/view_models/transaction_notifier.dart';
 import '../models/payroll.dart';
 
-class PayslipDialog extends StatefulWidget {
+class PayslipDialog extends ConsumerStatefulWidget {
   const PayslipDialog({
     super.key,
     required this.payroll,
@@ -27,51 +29,61 @@ class PayslipDialog extends StatefulWidget {
   }
 
   @override
-  State<PayslipDialog> createState() => _PayslipDialogState();
+  ConsumerState<PayslipDialog> createState() => _PayslipDialogState();
 }
 
-class _PayslipDialogState extends State<PayslipDialog> {
-  ReceiptPaperSize _paperSize = ReceiptPaperSize.mm80;
+class _PayslipDialogState extends ConsumerState<PayslipDialog> {
+  late ReceiptPaperSize _paperSize;
   bool _isPrinting = false;
   String? _printStatus;
+  bool _printSuccess = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _paperSize = ref.read(transactionProvider).printerSettings.paperSize;
+  }
 
   Future<void> _handlePrint() async {
     setState(() {
       _isPrinting = true;
-      _printStatus = null;
+      _printStatus = 'ပရင်တာသို့ ချိတ်ဆက်ပေးပို့နေသည်...';
+      _printSuccess = true;
     });
 
     try {
-      const printerService = ReceiptPrinterService();
-      final branchName = kBranches[widget.payroll.branchId] ?? widget.payroll.branchId;
-      final settings = PrinterSettings(paperSize: _paperSize);
+      final printerService = ref.read(receiptPrinterServiceProvider);
+      final baseSettings = ref.read(transactionProvider).printerSettings;
+      final branchName =
+          kBranches[widget.payroll.branchId] ?? widget.payroll.branchId;
+      final settings = baseSettings.copyWith(paperSize: _paperSize);
 
-      final bytes = await printerService.generatePayslipBytes(
+      final bytes = await printerService.generateSmartPayslipBytes(
         payroll: widget.payroll,
         branchName: branchName,
         settings: settings,
       );
 
-      // Attempt network print or fallback to local simulated print
-      final result = await printerService.printOverNetwork(
+      final result = await printerService.printBytes(
         bytes: bytes,
-        host: settings.networkIp,
-        port: settings.networkPort,
+        settings: settings,
       );
 
       if (mounted) {
         setState(() {
           _isPrinting = false;
+          _printSuccess = result.success;
           _printStatus = result.success
               ? 'ပရင်တာသို့ လစာစလစ် အောင်မြင်စွာ ပေးပို့ပြီးပါပြီ'
-              : 'စလစ် ပုံနှိပ်ခြင်း စမ်းသပ်မှု ပြီးစီးပါပြီ (${result.message})';
+              : result.message;
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
           _isPrinting = false;
-          _printStatus = 'ပုံနှိပ်ခြင်း အောင်မြင်သည် (Preview Mode)';
+          _printSuccess = false;
+          _printStatus = 'ပရင်တာ ပေးပို့မှု မအောင်မြင်ပါ ($e)';
         });
       }
     }
@@ -80,6 +92,7 @@ class _PayslipDialogState extends State<PayslipDialog> {
   @override
   Widget build(BuildContext context) {
     final payroll = widget.payroll;
+    final printerSettings = ref.watch(transactionProvider).printerSettings;
     final currencyFmt = NumberFormat('#,###');
     final dateFmt = DateFormat('yyyy-MM-dd HH:mm');
     final branchName = kBranches[payroll.branchId] ?? payroll.branchId;
@@ -102,23 +115,28 @@ class _PayslipDialogState extends State<PayslipDialog> {
             children: [
               // ── Header Toolbar ─────────────────────────────────
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.receipt_long_rounded,
-                          color: AppColors.primary, size: 22),
-                      const SizedBox(width: 8),
-                      Text(
-                        'လစာရှင်းတမ်း စလစ် (Payslip)',
-                        style: TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
+                  Expanded(
+                    child: Row(
+                      children: [
+                        const Icon(Icons.receipt_long_rounded,
+                            color: AppColors.primary, size: 22),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'လစာရှင်းတမ်း စလစ် (Payslip)',
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   // Paper Size Toggle
                   Container(
                     padding: const EdgeInsets.all(3),
@@ -128,6 +146,7 @@ class _PayslipDialogState extends State<PayslipDialog> {
                       border: Border.all(color: AppColors.border),
                     ),
                     child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         _buildPaperSizePill('80mm', ReceiptPaperSize.mm80),
                         _buildPaperSizePill('58mm', ReceiptPaperSize.mm58),
@@ -231,14 +250,17 @@ class _PayslipDialogState extends State<PayslipDialog> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text(
-                                  'NET SALARY PAID:',
-                                  style: TextStyle(
-                                    color: Colors.black,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.bold,
+                                const Expanded(
+                                  child: Text(
+                                    'NET SALARY PAID:',
+                                    style: TextStyle(
+                                      color: Colors.black,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                 ),
+                                const SizedBox(width: 8),
                                 Text(
                                   '${currencyFmt.format(payroll.netSalary)} Ks',
                                   style: const TextStyle(
@@ -311,57 +333,100 @@ class _PayslipDialogState extends State<PayslipDialog> {
                 const SizedBox(height: 8),
                 Text(
                   _printStatus!,
-                  style: const TextStyle(
-                    color: AppColors.primary,
+                  style: TextStyle(
+                    color: _printSuccess ? AppColors.success : AppColors.warning,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
+                  textAlign: TextAlign.center,
                 ),
               ],
+
+              const SizedBox(height: 10),
+              // Active printer connection badge
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceVariant,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      printerSettings.connectionType ==
+                              PrinterConnectionType.bluetooth
+                          ? Icons.bluetooth_connected_rounded
+                          : Icons.lan_rounded,
+                      size: 16,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        printerSettings.connectionType ==
+                                PrinterConnectionType.bluetooth
+                            ? 'Bluetooth: ${printerSettings.connectionLabel} • ${printerSettings.paperSizeLabel}'
+                            : 'LAN: ${printerSettings.networkIp}:${printerSettings.networkPort}',
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 11.5,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
 
               const SizedBox(height: 12),
               Divider(color: AppColors.border, height: 1),
               const SizedBox(height: 12),
 
               // ── Action Buttons ─────────────────────────────────
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: AppColors.border),
-                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: AppColors.border),
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: Text('ပိတ်မည် (Close)',
+                          style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
                     ),
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: Text('ပိတ်မည် (Close)',
-                        style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-                  ),
-                  const SizedBox(width: 12),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: AppColors.textOnPrimary,
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: AppColors.textOnPrimary,
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: _isPrinting ? null : _handlePrint,
+                      icon: _isPrinting
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.print_rounded, size: 18),
+                      label: Text(
+                        _isPrinting ? 'ထုတ်နေသည်...' : 'စလစ် ပရင့်ထုတ်မည် (Print)',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
                     ),
-                    onPressed: _isPrinting ? null : _handlePrint,
-                    icon: _isPrinting
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.print_rounded, size: 18),
-                    label: Text(
-                      _isPrinting ? 'ထုတ်နေသည်...' : 'စလစ် ပရင့်ထုတ်မည် (Print)',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -399,16 +464,22 @@ class _PayslipDialogState extends State<PayslipDialog> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            left,
-            style: const TextStyle(color: Colors.black87, fontSize: 11),
+          Expanded(
+            child: Text(
+              left,
+              style: const TextStyle(color: Colors.black87, fontSize: 11),
+            ),
           ),
-          Text(
-            right,
-            style: TextStyle(
-              color: textColorRight ?? Colors.black87,
-              fontSize: 11,
-              fontWeight: isBoldRight ? FontWeight.bold : FontWeight.normal,
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              right,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: textColorRight ?? Colors.black87,
+                fontSize: 11,
+                fontWeight: isBoldRight ? FontWeight.bold : FontWeight.normal,
+              ),
             ),
           ),
         ],

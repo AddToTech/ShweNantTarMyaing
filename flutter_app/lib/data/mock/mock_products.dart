@@ -139,6 +139,38 @@ class MockProduct {
     return false;
   }
 
+  /// Checks whether this product matches a Plant Origin filter ('All', origin ID/name, or legacy OriginType).
+  bool matchesOrigin(String originFilter) {
+    final target = originFilter.trim();
+    final targetLower = target.toLowerCase();
+    if (target.isEmpty || targetLower == 'all' || target == 'အားလုံး') {
+      return true;
+    }
+
+    if (originId != null && originId!.trim().toLowerCase() == targetLower) {
+      return true;
+    }
+    if (originName != null && originName!.trim().toLowerCase() == targetLower) {
+      return true;
+    }
+    if (displayOrigin != null && displayOrigin!.trim().toLowerCase() == targetLower) {
+      return true;
+    }
+    if ((targetLower.contains('thai') || targetLower.contains('ယိုးဒယား')) &&
+        originType == OriginType.thaiImport) {
+      return true;
+    }
+    if ((targetLower.contains('china') || targetLower.contains('တရုတ်')) &&
+        originType == OriginType.chinaImport) {
+      return true;
+    }
+    if ((targetLower.contains('local') || targetLower.contains('ပြည်တွင်း')) &&
+        originType == OriginType.local) {
+      return true;
+    }
+    return false;
+  }
+
   /// Checks whether this product matches a subcategory or plant-origin chip filter.
   bool matchesSubFilter(
     String subFilter, {
@@ -160,27 +192,8 @@ class MockProduct {
               subLower.contains('တရုတ်') ||
               subLower.contains('local') ||
               subLower.contains('ပြည်တွင်း');
-      if (isKnownOrigin) {
-        if (originName != null &&
-            originName!.trim().toLowerCase() == subLower) {
-          return true;
-        }
-        if (displayOrigin != null &&
-            displayOrigin!.trim().toLowerCase() == subLower) {
-          return true;
-        }
-        if ((subLower.contains('thai') || subLower.contains('ယိုးဒယား')) &&
-            originType == OriginType.thaiImport) {
-          return true;
-        }
-        if ((subLower.contains('china') || subLower.contains('တရုတ်')) &&
-            originType == OriginType.chinaImport) {
-          return true;
-        }
-        if ((subLower.contains('local') || subLower.contains('ပြည်တွင်း')) &&
-            originType == OriginType.local) {
-          return true;
-        }
+      if (isKnownOrigin && matchesOrigin(sub)) {
+        return true;
       }
     }
 

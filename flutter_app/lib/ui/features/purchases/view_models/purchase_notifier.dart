@@ -154,25 +154,50 @@ class PurchaseState {
 
 // ── PurchaseNotifier ──────────────────────────────────────────
 class PurchaseNotifier extends Notifier<PurchaseState> {
+  final Set<String> _inFlightRequestIds = {};
+  bool _isSubmitting = false;
+  bool _disposed = false;
+
   @override
   PurchaseState build() {
-    _loadFromRemote();
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
+    Future.microtask(_loadFromRemote);
     return const PurchaseState(isLoading: true);
+  }
+
+  static List<Purchase> _deduplicatePurchases(Iterable<Purchase> items) {
+    final seen = <String>{};
+    final result = <Purchase>[];
+    for (final item in items) {
+      if (item.id.isNotEmpty) {
+        if (!seen.add(item.id)) continue;
+      }
+      result.add(item);
+    }
+    return result;
   }
 
   Future<void> loadPurchases() => _loadFromRemote();
 
   Future<void> _loadFromRemote() async {
+    if (_disposed) return;
     state = state.copyWith(isLoading: true);
     try {
       final remote = await ref.read(purchaseRepositoryProvider).getPurchases();
-      state = state.copyWith(purchases: remote, isLoading: false);
+      if (_disposed) return;
+      state = state.copyWith(
+        purchases: _deduplicatePurchases(remote),
+        isLoading: false,
+      );
     } catch (_) {
+      if (_disposed) return;
       state = state.copyWith(isLoading: false);
     }
   }
 
   /// Submit a completed purchase invoice.
+  /// Guarded against double-clicks and concurrent duplicate submissions.
   /// Returns true only if the backend API request succeeds.
   Future<bool> submitPurchase({
     required String branchId,
@@ -185,7 +210,18 @@ class PurchaseNotifier extends Notifier<PurchaseState> {
     required PurchasePaymentStatus paymentStatus,
     String? notes,
     String? createdBy,
+    String? clientRequestId,
   }) async {
+    final reqKey = clientRequestId?.trim();
+    if (_isSubmitting || (reqKey != null && reqKey.isNotEmpty && _inFlightRequestIds.contains(reqKey))) {
+      return false;
+    }
+
+    _isSubmitting = true;
+    if (reqKey != null && reqKey.isNotEmpty) {
+      _inFlightRequestIds.add(reqKey);
+    }
+
     try {
       final created = await ref.read(purchaseRepositoryProvider).createPurchase(
         branchId: branchId,
@@ -196,25 +232,52 @@ class PurchaseNotifier extends Notifier<PurchaseState> {
         paidAmount: paidAmount,
         notes: notes,
         autoApplyToInventory: true,
+        clientRequestId: reqKey,
       );
 
-      state = state.copyWith(
-        purchases: [created, ...state.purchases],
-      );
+      final alreadyInState = created.id.isNotEmpty &&
+          state.purchases.any((p) => p.id == created.id);
 
-      // Increment branch inventory for each item (supporting fractional Kg + approx qty)
-      final invNotifier = ref.read(inventoryProvider.notifier);
-      for (final item in items) {
-        invNotifier.addStockExact(
-          branchId,
-          item.productId,
-          item.quantity,
-          approximateQuantity: item.approximateQty,
-        );
+      final updatedList = alreadyInState
+          ? state.purchases.map((p) => p.id == created.id ? created : p).toList()
+          : _deduplicatePurchases([created, ...state.purchases]);
+
+      state = state.copyWith(purchases: updatedList);
+
+      // Increment branch inventory only if this invoice was newly added
+      if (!alreadyInState) {
+        final invNotifier = ref.read(inventoryProvider.notifier);
+        for (final item in items) {
+          invNotifier.addStockExact(
+            branchId,
+            item.productId,
+            item.quantity,
+            approximateQuantity: item.approximateQty,
+          );
+        }
       }
 
       // Reload catalog to reflect updated cost prices from server
       await ref.read(catalogProvider.notifier).loadProducts();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _isSubmitting = false;
+      if (reqKey != null && reqKey.isNotEmpty) {
+        _inFlightRequestIds.remove(reqKey);
+      }
+    }
+  }
+
+  /// Void/delete a purchase invoice on backend, remove from state, and refresh branch stocks.
+  Future<bool> deletePurchase(String purchaseId) async {
+    try {
+      await ref.read(purchaseRepositoryProvider).deletePurchase(purchaseId);
+      state = state.copyWith(
+        purchases: state.purchases.where((p) => p.id != purchaseId).toList(),
+      );
+      await ref.read(inventoryProvider.notifier).loadAllBranchStocks();
       return true;
     } catch (_) {
       return false;

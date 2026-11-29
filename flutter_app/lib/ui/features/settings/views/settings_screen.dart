@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../../core/services/bluetooth_printer_channel.dart';
 import '../../../../core/services/receipt_printer_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../data/repositories/branch_repository.dart';
@@ -46,6 +47,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late TextEditingController _ipCtrl;
   late TextEditingController _portCtrl;
 
+  BluetoothDeviceQueryResult? _btQueryResult;
+  bool _isLoadingBluetooth = false;
+  bool _isTestingPrint = false;
+  String? _printerFeedback;
+  bool _printerFeedbackSuccess = true;
+
   @override
   void initState() {
     super.initState();
@@ -53,6 +60,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final settings = ref.read(transactionProvider).printerSettings;
     _ipCtrl = TextEditingController(text: settings.networkIp);
     _portCtrl = TextEditingController(text: '${settings.networkPort}');
+    if (_selectedTab == SettingsTab.printer) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _refreshBluetoothDevices();
+      });
+    }
   }
 
   @override
@@ -62,6 +74,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       setState(() {
         _selectedTab = widget.initialTab;
       });
+      if (widget.initialTab == SettingsTab.printer) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _refreshBluetoothDevices();
+        });
+      }
     }
   }
 
@@ -72,6 +89,89 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     super.dispose();
   }
 
+  Future<void> _refreshBluetoothDevices({
+    bool requestPermissionIfNeeded = false,
+  }) async {
+    if (!mounted) return;
+    setState(() {
+      _isLoadingBluetooth = true;
+    });
+
+    final bt = ref.read(receiptPrinterServiceProvider).bluetoothChannel;
+    if (requestPermissionIfNeeded) {
+      final hasPerm = await bt.checkPermission();
+      if (!hasPerm) {
+        await bt.requestPermission();
+      }
+    }
+
+    final result = await bt.getPairedDevices();
+    if (!mounted) return;
+
+    // Auto-select single likely thermal printer (e.g. Xprinter XP-80T) if none saved yet
+    final current = ref.read(transactionProvider).printerSettings;
+    if (current.bluetoothAddress.trim().isEmpty && result.devices.isNotEmpty) {
+      final likely = result.devices.where((d) => d.isLikelyPrinter).toList();
+      if (likely.length == 1) {
+        ref.read(transactionProvider.notifier).updatePrinterSettings(
+              current.copyWith(
+                connectionType: PrinterConnectionType.bluetooth,
+                bluetoothName: likely.first.name,
+                bluetoothAddress: likely.first.address,
+              ),
+            );
+      }
+    }
+
+    setState(() {
+      _btQueryResult = result;
+      _isLoadingBluetooth = false;
+    });
+  }
+
+  void _selectBluetoothPrinter(BluetoothPrinterDevice device) {
+    final current = ref.read(transactionProvider).printerSettings;
+    final updated = current.copyWith(
+      connectionType: PrinterConnectionType.bluetooth,
+      bluetoothName: device.name,
+      bluetoothAddress: device.address,
+    );
+    ref.read(transactionProvider.notifier).updatePrinterSettings(updated);
+    setState(() {
+      _printerFeedback = 'ရွေးချယ်ပြီး: ${device.name} (${device.address})';
+      _printerFeedbackSuccess = true;
+    });
+  }
+
+  Future<void> _testSelectedPrinter() async {
+    setState(() {
+      _isTestingPrint = true;
+      _printerFeedback = 'စမ်းသပ်ဘောက်ချာ ပေးပို့နေသည်...';
+      _printerFeedbackSuccess = true;
+    });
+
+    final current = ref.read(transactionProvider).printerSettings;
+    final effective = current.connectionType == PrinterConnectionType.network
+        ? current.copyWith(
+            networkIp: _ipCtrl.text.trim().isEmpty
+                ? current.networkIp
+                : _ipCtrl.text.trim(),
+            networkPort: int.tryParse(_portCtrl.text.trim()) ?? current.networkPort,
+          )
+        : current;
+
+    final result = await ref
+        .read(transactionProvider.notifier)
+        .printTestSlip(overrideSettings: effective);
+
+    if (!mounted) return;
+    setState(() {
+      _isTestingPrint = false;
+      _printerFeedback = result.message;
+      _printerFeedbackSuccess = result.success;
+    });
+  }
+
   void _savePrinterSettings() {
     final current = ref.read(transactionProvider).printerSettings;
     final updated = current.copyWith(
@@ -79,6 +179,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       networkPort: int.tryParse(_portCtrl.text.trim()) ?? 9100,
     );
     ref.read(transactionProvider.notifier).updatePrinterSettings(updated);
+
+    setState(() {
+      _printerFeedback = 'LAN Printer settings saved (${updated.networkIp}:${updated.networkPort}).';
+      _printerFeedbackSuccess = true;
+    });
 
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -151,6 +256,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<PrinterSettings>(
+      transactionProvider.select((s) => s.printerSettings),
+      (previous, next) {
+        if (_ipCtrl.text != next.networkIp) {
+          _ipCtrl.text = next.networkIp;
+        }
+        final portText = '${next.networkPort}';
+        if (_portCtrl.text != portText) {
+          _portCtrl.text = portText;
+        }
+      },
+    );
+
     final themeMode = ref.watch(themeNotifierProvider);
     final isDark = themeMode != ThemeMode.light;
 
@@ -275,7 +393,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           children: SettingsTab.values.map((tab) {
                             final isSelected = _selectedTab == tab;
                             return GestureDetector(
-                              onTap: () => setState(() => _selectedTab = tab),
+                              onTap: () {
+                                setState(() => _selectedTab = tab);
+                                if (tab == SettingsTab.printer) {
+                                  _refreshBluetoothDevices();
+                                }
+                              },
                               child: AnimatedContainer(
                                 duration: const Duration(milliseconds: 180),
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -537,10 +660,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 iconEmoji: '🖨️',
                 title: 'Printer & Hardware',
                 burmeseTitle: 'အပူသုံးပရင်တာနှင့် စက်ကိရိယာများ',
-                description: 'ဘောက်ချာထုတ် ပရင်တာ IP (${printerSettings.networkIp})၊ Port (${printerSettings.networkPort}) နှင့် POS စက်များ',
+                description: printerSettings.connectionType == PrinterConnectionType.bluetooth
+                    ? 'Bluetooth ပရင်တာ (${printerSettings.connectionLabel}) နှင့် ${printerSettings.paperSizeLabel} ဘောက်ချာဆက်တင်'
+                    : 'LAN ပရင်တာ (${printerSettings.networkIp}:${printerSettings.networkPort}) နှင့် POS စက်များ',
                 accentColor: const Color(0xFF8B5CF6),
-                badgeText: '${printerSettings.networkIp}:${printerSettings.networkPort}',
-                onTap: () => setState(() => _selectedTab = SettingsTab.printer),
+                badgeText: printerSettings.connectionType == PrinterConnectionType.bluetooth
+                    ? 'BT • ${printerSettings.paperSize == ReceiptPaperSize.mm80 ? "80mm" : "58mm"}'
+                    : '${printerSettings.networkIp}:${printerSettings.networkPort}',
+                onTap: () {
+                  setState(() => _selectedTab = SettingsTab.printer);
+                  _refreshBluetoothDevices();
+                },
               ),
               _buildGridCard(
                 iconEmoji: '☁️',
@@ -811,11 +941,433 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   // ============================================================
   Widget _buildPrinterSettingsContent() {
     final settings = ref.watch(transactionProvider).printerSettings;
+    final notifier = ref.read(transactionProvider.notifier);
+    final isBluetooth =
+        settings.connectionType == PrinterConnectionType.bluetooth;
+    final btResult = _btQueryResult;
 
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        // ESC/POS Printer
+        // 1. Connection Type & Device Configuration
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'ESC/POS Thermal Receipt Printer',
+                        style: TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Bluetooth (Android Xprinter XP-80T) သို့မဟုတ် Network LAN ချိတ်ဆက်မှု ရွေးချယ်ပါ',
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                  SegmentedButton<PrinterConnectionType>(
+                    segments: const [
+                      ButtonSegment(
+                        value: PrinterConnectionType.bluetooth,
+                        icon: Icon(Icons.bluetooth_rounded, size: 17),
+                        label: Text('Bluetooth'),
+                      ),
+                      ButtonSegment(
+                        value: PrinterConnectionType.network,
+                        icon: Icon(Icons.lan_rounded, size: 17),
+                        label: Text('Network (LAN)'),
+                      ),
+                    ],
+                    selected: {settings.connectionType},
+                    onSelectionChanged: (selected) {
+                      final nextMode = selected.first;
+                      notifier.updatePrinterSettings(
+                        settings.copyWith(connectionType: nextMode),
+                      );
+                      if (nextMode == PrinterConnectionType.bluetooth &&
+                          _btQueryResult == null) {
+                        _refreshBluetoothDevices();
+                      }
+                    },
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 18),
+
+              if (isBluetooth) ...[
+                // Active Bluetooth printer summary pill
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: settings.hasBluetoothPrinter
+                        ? AppColors.success.withValues(alpha: 0.08)
+                        : AppColors.warning.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: settings.hasBluetoothPrinter
+                          ? AppColors.success.withValues(alpha: 0.35)
+                          : AppColors.warning.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        settings.hasBluetoothPrinter
+                            ? Icons.bluetooth_connected_rounded
+                            : Icons.bluetooth_searching_rounded,
+                        color: settings.hasBluetoothPrinter
+                            ? AppColors.success
+                            : AppColors.warning,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              settings.hasBluetoothPrinter
+                                  ? 'ချိတ်ဆက်ထားသော ပရင်တာ: ${settings.bluetoothName.isEmpty ? "Bluetooth Printer" : settings.bluetoothName}'
+                                  : 'Bluetooth ပရင်တာ မရွေးချယ်ရသေးပါ',
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              settings.hasBluetoothPrinter
+                                  ? 'MAC: ${settings.bluetoothAddress} • ${settings.paperSizeLabel}'
+                                  : 'အောက်ပါ Pair လုပ်ထားသည့် စက်စာရင်းထဲမှ သင်၏ Xprinter XP-80T ကို ရွေးချယ်ပါ',
+                              style: TextStyle(
+                                color: AppColors.textSecondary,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 14),
+
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: _isLoadingBluetooth
+                          ? null
+                          : () => _refreshBluetoothDevices(
+                                requestPermissionIfNeeded: true,
+                              ),
+                      icon: _isLoadingBluetooth
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(
+                        btResult != null && !btResult.permissionGranted
+                            ? 'Bluetooth ခွင့်ပြုချက်ပေးပြီး စက်ရှာမည်'
+                            : 'Pair လုပ်ထားသော စက်များ ရှာမည်',
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: AppColors.textOnPrimary,
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _isTestingPrint ? null : _testSelectedPrinter,
+                      icon: _isTestingPrint
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.print_rounded, size: 18),
+                      label: Text(
+                        _isTestingPrint
+                            ? 'စမ်းသပ်နေသည်...'
+                            : 'Test Print (စမ်းသပ်ထုတ်မည်)',
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 14),
+
+                if (btResult != null && !btResult.bluetoothSupported)
+                  _buildPrinterNoticeBanner(
+                    icon: Icons.info_outline_rounded,
+                    color: AppColors.warning,
+                    title: 'Android ဖုန်း / Tablet တွင်သာ Bluetooth ချိတ်ဆက်နိုင်ပါသည်',
+                    subtitle: btResult.errorMessage ??
+                        'ဤစက်တွင် Bluetooth Classic printer service မရှိပါ။ Desktop တွင် Network (LAN) ကို အသုံးပြုနိုင်ပါသည်။',
+                  )
+                else if (btResult != null && !btResult.permissionGranted)
+                  _buildPrinterNoticeBanner(
+                    icon: Icons.security_rounded,
+                    color: AppColors.warning,
+                    title: 'Nearby Devices (Bluetooth) ခွင့်ပြုချက် လိုအပ်ပါသည်',
+                    subtitle:
+                        'Android 12+ ဖုန်းများတွင် ပရင်တာရှာရန်နှင့် ဘောက်ချာထုတ်ရန် Bluetooth ခွင့်ပြုချက်ပေးရန် အထက်ပါခလုတ်ကို နှိပ်ပါ။',
+                  )
+                else if (btResult != null && !btResult.bluetoothEnabled)
+                  _buildPrinterNoticeBanner(
+                    icon: Icons.bluetooth_disabled_rounded,
+                    color: AppColors.warning,
+                    title: 'ဖုန်း Bluetooth ပိတ်နေပါသည်',
+                    subtitle:
+                        'ဖုန်း Quick Settings မှ Bluetooth ကို ဖွင့်ပြီး "Pair လုပ်ထားသော စက်များ ရှာမည်" ကို ထပ်နှိပ်ပါ။',
+                  )
+                else if (btResult != null && btResult.devices.isEmpty)
+                  _buildPrinterNoticeBanner(
+                    icon: Icons.bluetooth_searching_rounded,
+                    color: AppColors.textSecondary,
+                    title: 'Pair လုပ်ထားသော Bluetooth စက် မတွေ့သေးပါ',
+                    subtitle:
+                        'Android Settings > Bluetooth တွင် Xprinter XP-80T (PIN: 0000 သို့မဟုတ် 1234) ကို အရင် Pair လုပ်ပြီး Refresh နှိပ်ပါ။',
+                  )
+                else if (btResult != null && btResult.devices.isNotEmpty) ...[
+                  Text(
+                    'Pair လုပ်ထားသော Bluetooth စက်များ (${btResult.devices.length})',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...btResult.devices.map((device) {
+                    final isSelected = settings.bluetoothAddress.toUpperCase() ==
+                        device.address.toUpperCase();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: InkWell(
+                        onTap: () => _selectBluetoothPrinter(device),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? AppColors.primary.withValues(alpha: 0.1)
+                                : AppColors.surfaceVariant,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: isSelected
+                                  ? AppColors.primary
+                                  : AppColors.border,
+                              width: isSelected ? 1.5 : 1,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                device.isLikelyPrinter
+                                    ? Icons.print_rounded
+                                    : Icons.bluetooth_rounded,
+                                color: isSelected
+                                    ? AppColors.primary
+                                    : AppColors.textSecondary,
+                                size: 22,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            device.name,
+                                            style: TextStyle(
+                                              color: AppColors.textPrimary,
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 13.5,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if (device.isLikelyPrinter) ...[
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.success
+                                                  .withValues(alpha: 0.14),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: const Text(
+                                              'Thermal Printer',
+                                              style: TextStyle(
+                                                color: AppColors.success,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      device.address,
+                                      style: TextStyle(
+                                        color: AppColors.textMuted,
+                                        fontSize: 11.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (isSelected)
+                                const Icon(
+                                  Icons.check_circle_rounded,
+                                  color: AppColors.primary,
+                                  size: 22,
+                                )
+                              else
+                                const Text(
+                                  'ရွေးမည်',
+                                  style: TextStyle(
+                                    color: AppColors.primary,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ] else ...[
+                // Network LAN Configuration
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _ipCtrl,
+                        style: TextStyle(color: AppColors.textPrimary),
+                        decoration: InputDecoration(
+                          labelText: 'Network IP Address (LAN)',
+                          labelStyle: TextStyle(color: AppColors.textSecondary),
+                          filled: true,
+                          fillColor: AppColors.surfaceVariant,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    SizedBox(
+                      width: 160,
+                      child: TextField(
+                        controller: _portCtrl,
+                        style: TextStyle(color: AppColors.textPrimary),
+                        decoration: InputDecoration(
+                          labelText: 'Port (Default: 9100)',
+                          labelStyle: TextStyle(color: AppColors.textSecondary),
+                          filled: true,
+                          fillColor: AppColors.surfaceVariant,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: _savePrinterSettings,
+                      icon: const Icon(Icons.save_rounded, size: 18),
+                      label: const Text('Save LAN Settings'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: AppColors.textOnPrimary,
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _isTestingPrint ? null : _testSelectedPrinter,
+                      icon: _isTestingPrint
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.print_rounded, size: 18),
+                      label: const Text('Test Print (LAN)'),
+                    ),
+                  ],
+                ),
+              ],
+
+              if (_printerFeedback != null) ...[
+                const SizedBox(height: 14),
+                _buildPrinterNoticeBanner(
+                  icon: _printerFeedbackSuccess
+                      ? Icons.check_circle_outline_rounded
+                      : Icons.error_outline_rounded,
+                  color: _printerFeedbackSuccess
+                      ? AppColors.success
+                      : AppColors.error,
+                  title: _printerFeedback!,
+                ),
+              ],
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 18),
+
+        // 2. Paper Size & Printing Options
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -827,71 +1379,144 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'ESC/POS Thermal Receipt Printer',
+                'စက္ကူအရွယ်အစားနှင့် ထုတ်ပုံစနစ် (Paper & Print Mode)',
                 style: TextStyle(
                   color: AppColors.textPrimary,
-                  fontSize: 16,
+                  fontSize: 15,
                   fontWeight: FontWeight.bold,
                 ),
               ),
               const SizedBox(height: 14),
-              Row(
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _ipCtrl,
-                      style: TextStyle(color: AppColors.textPrimary),
-                      decoration: InputDecoration(
-                        labelText: 'Network IP Address (LAN)',
-                        labelStyle: TextStyle(color: AppColors.textSecondary),
-                        filled: true,
-                        fillColor: AppColors.surfaceVariant,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                    ),
+                  Text(
+                    'Default Paper Size:',
+                    style: TextStyle(color: AppColors.textSecondary),
                   ),
-                  const SizedBox(width: 16),
-                  SizedBox(
-                    width: 160,
-                    child: TextField(
-                      controller: _portCtrl,
-                      style: TextStyle(color: AppColors.textPrimary),
-                      decoration: InputDecoration(
-                        labelText: 'Port (Default: 9100)',
-                        labelStyle: TextStyle(color: AppColors.textSecondary),
-                        filled: true,
-                        fillColor: AppColors.surfaceVariant,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Text('Default Paper Size: ', style: TextStyle(color: AppColors.textSecondary)),
-                  const SizedBox(width: 10),
                   SegmentedButton<ReceiptPaperSize>(
                     segments: const [
-                      ButtonSegment(value: ReceiptPaperSize.mm80, label: Text('80mm (~48 col)')),
-                      ButtonSegment(value: ReceiptPaperSize.mm58, label: Text('58mm (~32 col)')),
+                      ButtonSegment(
+                        value: ReceiptPaperSize.mm80,
+                        label: Text('80mm (XP-80T)'),
+                      ),
+                      ButtonSegment(
+                        value: ReceiptPaperSize.mm58,
+                        label: Text('58mm (~32 col)'),
+                      ),
                     ],
                     selected: {settings.paperSize},
                     onSelectionChanged: (set) {
-                      final updated = settings.copyWith(paperSize: set.first);
-                      ref.read(transactionProvider.notifier).updatePrinterSettings(updated);
+                      notifier.updatePrinterSettings(
+                        settings.copyWith(paperSize: set.first),
+                      );
                     },
                   ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  'မြန်မာစာ ကြည်လင်စွာ ထုတ်ရန် (Burmese Unicode Raster Mode)',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  'Xprinter ကဲ့သို့ Thermal Printer များတွင် မြန်မာစာ ?? မပေါ်ဘဲ ပုံရိပ်ဖြင့် ကြည်လင်စွာ ထုတ်ပေးပါမည်။',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                ),
+                value: settings.useBurmeseRasterPrint,
+                onChanged: (val) => notifier.updatePrinterSettings(
+                  settings.copyWith(useBurmeseRasterPrint: val),
+                ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  'ဘောက်ချာအဆုံး အလိုအလျောက် စက္ကူဖြတ်စက် (Auto Cut)',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                value: settings.autoCut,
+                onChanged: (val) => notifier.updatePrinterSettings(
+                  settings.copyWith(autoCut: val),
+                ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  'ငွေသိမ်းအံဆွဲ အလိုအလျောက် ဖွင့်ရန် (24V Cash Drawer Kick)',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                value: settings.openCashDrawer,
+                onChanged: (val) => notifier.updatePrinterSettings(
+                  settings.copyWith(openCashDrawer: val),
+                ),
               ),
             ],
           ),
         ),
 
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
 
-        // Shop & Multi-Branch Overview
+        // 3. Xprinter XP-80T Quick Setup Guide
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.menu_book_rounded,
+                      color: AppColors.primary, size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Xprinter XP-80T (USB+Bluetooth) ချိတ်ဆက်နည်း အဆင့်ဆင့်',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '၁။ ပရင်တာကို 24V မီးပလပ်ထိုး၍ ပါဝါဖွင့်ပြီး 80mm အပူစက္ကူလိပ် မှန်ကန်စွာ ထည့်ပါ။\n'
+                '၂။ ဖုန်း Android Settings > Bluetooth ထဲဝင်ပြီး "Pair new device" မှ "XP-80T" (သို့) "Printer001" ကို ရွေးပါ (PIN တောင်းပါက 0000 သို့မဟုတ် 1234 ရိုက်ပါ)။\n'
+                '၃။ App ထဲပြန်ဝင်ပြီး "Pair လုပ်ထားသော စက်များ ရှာမည်" ကိုနှိပ်ကာ ပရင်တာနာမည်ကို တစ်ချက်နှိပ်ရွေးပါ။\n'
+                '၄။ "80mm (XP-80T)" နှင့် "Burmese Unicode Raster Mode" ဖွင့်ထားပြီး "Test Print" နှိပ်စမ်းသပ်ပါ။',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12.5,
+                  height: 1.55,
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 18),
+
+        // 4. Shop & Multi-Branch Overview
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -911,13 +1536,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              Text('Branch 1: SitePyoe Branch A (Mingaladon Nursery & Greenhouse)', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+              Text('Branch 1: SitePyoe Branch A (Mingaladon Nursery & Greenhouse)',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
               const SizedBox(height: 4),
-              Text('Branch 2: SitePyoe Branch B (Hledan Garden Center)', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+              Text('Branch 2: SitePyoe Branch B (Hledan Garden Center)',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildPrinterNoticeBanner({
+    required IconData icon,
+    required Color color,
+    required String title,
+    String? subtitle,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 19),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11.5,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

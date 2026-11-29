@@ -1,8 +1,43 @@
 import { Router } from 'express';
 import { pool, query, resolveBranchId, resolveProductId } from '../config/db.js';
-import { authenticate, requireRole } from '../middleware/auth.middleware.js';
+import { authenticate, requireDeletePermission, requireRole } from '../middleware/auth.middleware.js';
 
 const router = Router();
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function fetchPurchaseWithItems(executor, whereClause, param) {
+  const headerRes = await executor.query(
+    `SELECT p.*,
+            v.name AS vendor_name,
+            v.phone AS vendor_phone,
+            b.name AS branch_name,
+            u.name AS created_by_name
+     FROM purchases p
+     LEFT JOIN vendors v ON p.vendor_id = v.id
+     LEFT JOIN branches b ON p.branch_id = b.id
+     LEFT JOIN users u ON p.created_by = u.id
+     WHERE ${whereClause}
+     LIMIT 1`,
+    [param]
+  );
+
+  if (headerRes.rows.length === 0) return null;
+  const header = headerRes.rows[0];
+
+  const itemsRes = await executor.query(
+    `SELECT pi.*, p.sku, p.barcode, COALESCE(p.unit_of_measure, 'piece') AS unit_of_measure
+     FROM purchase_items pi
+     LEFT JOIN products p ON pi.product_id = p.id
+     WHERE pi.purchase_id = $1
+     ORDER BY pi.product_name_snapshot ASC`,
+    [header.id]
+  );
+
+  return {
+    ...header,
+    items: itemsRes.rows,
+  };
+}
 
 // Protect all purchase routes
 router.use('/purchases', authenticate);
@@ -129,7 +164,7 @@ router.get('/purchases/:id', async (req, res, next) => {
   }
 });
 
-// POST /api/v1/purchases — create purchase order with items
+// POST /api/v1/purchases — create purchase order with items (idempotent via clientRequestId)
 router.post('/purchases', requireRole('owner', 'manager'), async (req, res, next) => {
   const client = await pool.connect();
   try {
@@ -142,7 +177,13 @@ router.post('/purchases', requireRole('owner', 'manager'), async (req, res, next
       notes,
       items, // [{ productId, quantity, unitCost }]
       autoApplyToInventory = false,
+      clientRequestId,
     } = req.body;
+
+    const normalizedRequestId =
+      typeof clientRequestId === 'string' && clientRequestId.trim().length > 0
+        ? clientRequestId.trim().slice(0, 80)
+        : null;
 
     const targetBranchId = await resolveBranchId(branchId);
 
@@ -154,6 +195,21 @@ router.post('/purchases', requireRole('owner', 'manager'), async (req, res, next
     }
 
     await client.query('BEGIN');
+
+    // Serialize concurrent identical clientRequestId retries and check idempotency first
+    if (normalizedRequestId) {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext('po_req_' || $1))`, [normalizedRequestId]);
+      const existing = await fetchPurchaseWithItems(client, 'p.client_request_id = $1', normalizedRequestId);
+      if (existing) {
+        await client.query('COMMIT');
+        return res.status(200).json({
+          success: true,
+          alreadyExisted: true,
+          data: existing,
+          message: 'Purchase already recorded',
+        });
+      }
+    }
 
     // 1. Calculate totals
     let subtotal = 0;
@@ -199,8 +255,9 @@ router.post('/purchases', requireRole('owner', 'manager'), async (req, res, next
       paymentStatus = 'partial';
     }
 
-    // 2. Generate collision-proof purchase number
+    // 2. Generate collision-proof purchase number with advisory transaction lock
     const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('po_seq_' || $1))`, [dateStr]);
     const countRes = await client.query(
       `SELECT COALESCE(MAX(CAST(SUBSTRING(purchase_no FROM '[0-9]+$') AS INTEGER)), 0) + 1 AS next_seq
        FROM purchases
@@ -210,16 +267,15 @@ router.post('/purchases', requireRole('owner', 'manager'), async (req, res, next
     const seq = String(countRes.rows[0].next_seq).padStart(4, '0');
     const purchaseNo = `PO-${dateStr}-${seq}`;
 
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const validVendorId = vendorId && uuidRegex.test(String(vendorId)) ? String(vendorId) : null;
+    const validVendorId = vendorId && UUID_REGEX.test(String(vendorId)) ? String(vendorId) : null;
 
     // 3. Insert purchase header
     const purchaseInsertSql = `
       INSERT INTO purchases (
         purchase_no, branch_id, vendor_id, purchase_date,
         subtotal, discount, total_amount, paid_amount,
-        payment_status, notes, created_by
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::purchase_payment_status, $10, $11)
+        payment_status, notes, client_request_id, created_by
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::purchase_payment_status, $10, $11, $12)
       RETURNING *
     `;
 
@@ -234,6 +290,7 @@ router.post('/purchases', requireRole('owner', 'manager'), async (req, res, next
       initialPaid,
       paymentStatus,
       notes || null,
+      normalizedRequestId,
       req.user.id,
     ]);
 
@@ -259,16 +316,37 @@ router.post('/purchases', requireRole('owner', 'manager'), async (req, res, next
 
     await client.query('COMMIT');
 
+    const fullPurchase = await fetchPurchaseWithItems(pool, 'p.id = $1', createdPurchase.id);
+
     res.status(201).json({
       success: true,
-      data: {
+      data: fullPurchase || {
         ...createdPurchase,
         items: savedItems,
       },
       message: 'Purchase created successfully',
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
+    if (err.code === '23505' && req.body?.clientRequestId) {
+      try {
+        const existing = await fetchPurchaseWithItems(
+          pool,
+          'p.client_request_id = $1',
+          String(req.body.clientRequestId).trim().slice(0, 80)
+        );
+        if (existing) {
+          return res.status(200).json({
+            success: true,
+            alreadyExisted: true,
+            data: existing,
+            message: 'Purchase already recorded',
+          });
+        }
+      } catch {
+        // Fall through to global error handler
+      }
+    }
     next(err);
   } finally {
     client.release();
@@ -348,6 +426,62 @@ router.patch('/purchases/:id/pay', requireRole('owner', 'manager'), async (req, 
     });
   } catch (err) {
     next(err);
+  }
+});
+
+// DELETE /api/v1/purchases/:id — void/delete purchase invoice and revert branch stock
+router.delete('/purchases/:id', requireRole('owner', 'manager'), requireDeletePermission, async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const { id } = req.params;
+    const isUuid = UUID_REGEX.test(id);
+
+    const lookupRes = await client.query(
+      isUuid
+        ? 'SELECT id, purchase_no, branch_id FROM purchases WHERE id = $1 OR purchase_no = $1 LIMIT 1'
+        : 'SELECT id, purchase_no, branch_id FROM purchases WHERE purchase_no = $1 LIMIT 1',
+      [id]
+    );
+
+    if (lookupRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Purchase not found' });
+    }
+
+    const purchase = lookupRes.rows[0];
+
+    await client.query('BEGIN');
+
+    const itemsRes = await client.query(
+      'SELECT product_id, quantity, COALESCE(approximate_qty, 0) AS approximate_qty FROM purchase_items WHERE purchase_id = $1',
+      [purchase.id]
+    );
+
+    for (const item of itemsRes.rows) {
+      if (item.product_id && Number(item.quantity) > 0 && purchase.branch_id) {
+        await client.query(
+          `UPDATE branch_inventories
+           SET stock_quantity = GREATEST(0, stock_quantity - $1),
+               approximate_quantity = GREATEST(0, approximate_quantity - COALESCE($4, 0)),
+               updated_at = NOW()
+           WHERE branch_id = $2 AND product_id = $3`,
+          [item.quantity, purchase.branch_id, item.product_id, item.approximate_qty || 0]
+        );
+      }
+    }
+
+    await client.query('DELETE FROM purchases WHERE id = $1', [purchase.id]);
+    await client.query('COMMIT');
+
+    res.json({
+      success: true,
+      message: `အဝယ်ဘောင်ချာ #${purchase.purchase_no} ကို ပယ်ဖျက်ပြီး ပစ္စည်းလက်ကျန်များကို ပြန်လည်နှုတ်ယူပြီးပါပြီ။`,
+      data: { id: purchase.id, purchaseNo: purchase.purchase_no },
+    });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(err);
+  } finally {
+    client.release();
   }
 });
 

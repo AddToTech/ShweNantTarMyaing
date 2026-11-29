@@ -4,6 +4,14 @@ import 'package:intl/intl.dart';
 import '../../data/mock/mock_products.dart';
 import '../../domain/models/sale_transaction.dart';
 import '../../ui/features/hr_payroll/models/payroll.dart';
+import 'bluetooth_printer_channel.dart';
+import 'receipt_raster_builder.dart';
+
+/// How the app connects to the thermal receipt printer.
+enum PrinterConnectionType {
+  bluetooth,
+  network,
+}
 
 /// Supported paper sizes for ESC/POS thermal printers
 enum ReceiptPaperSize {
@@ -11,42 +19,118 @@ enum ReceiptPaperSize {
   mm80, // 80mm paper (~48 columns)
 }
 
-/// Printer connection settings
+/// Printer connection settings (supports Android Bluetooth Classic SPP & Network LAN)
 class PrinterSettings {
   const PrinterSettings({
+    this.connectionType = PrinterConnectionType.bluetooth,
     this.paperSize = ReceiptPaperSize.mm80,
     this.networkIp = '192.168.1.200',
     this.networkPort = 9100,
+    this.bluetoothName = '',
+    this.bluetoothAddress = '',
+    this.useBurmeseRasterPrint = true,
     this.autoCut = true,
     this.openCashDrawer = true,
   });
 
+  final PrinterConnectionType connectionType;
   final ReceiptPaperSize paperSize;
   final String networkIp;
   final int networkPort;
+  final String bluetoothName;
+  final String bluetoothAddress;
+  final bool useBurmeseRasterPrint;
   final bool autoCut;
   final bool openCashDrawer;
 
+  int get rasterWidthPx => paperSize == ReceiptPaperSize.mm80
+      ? ReceiptRasterBuilder.widthMm80
+      : ReceiptRasterBuilder.widthMm58;
+
+  String get paperSizeLabel =>
+      paperSize == ReceiptPaperSize.mm80 ? '80mm (XP-80T)' : '58mm';
+
+  bool get hasBluetoothPrinter => bluetoothAddress.trim().isNotEmpty;
+
+  String get connectionLabel {
+    if (connectionType == PrinterConnectionType.bluetooth) {
+      if (bluetoothName.trim().isNotEmpty) return bluetoothName.trim();
+      if (bluetoothAddress.trim().isNotEmpty) return bluetoothAddress.trim();
+      return 'Bluetooth မရွေးရသေးပါ';
+    }
+    return '$networkIp:$networkPort';
+  }
+
   PrinterSettings copyWith({
+    PrinterConnectionType? connectionType,
     ReceiptPaperSize? paperSize,
     String? networkIp,
     int? networkPort,
+    String? bluetoothName,
+    String? bluetoothAddress,
+    bool? useBurmeseRasterPrint,
     bool? autoCut,
     bool? openCashDrawer,
   }) {
     return PrinterSettings(
+      connectionType: connectionType ?? this.connectionType,
       paperSize: paperSize ?? this.paperSize,
       networkIp: networkIp ?? this.networkIp,
       networkPort: networkPort ?? this.networkPort,
+      bluetoothName: bluetoothName ?? this.bluetoothName,
+      bluetoothAddress: bluetoothAddress ?? this.bluetoothAddress,
+      useBurmeseRasterPrint:
+          useBurmeseRasterPrint ?? this.useBurmeseRasterPrint,
       autoCut: autoCut ?? this.autoCut,
       openCashDrawer: openCashDrawer ?? this.openCashDrawer,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'connectionType': connectionType.name,
+        'paperSize': paperSize.name,
+        'networkIp': networkIp,
+        'networkPort': networkPort,
+        'bluetoothName': bluetoothName,
+        'bluetoothAddress': bluetoothAddress,
+        'useBurmeseRasterPrint': useBurmeseRasterPrint,
+        'autoCut': autoCut,
+        'openCashDrawer': openCashDrawer,
+      };
+
+  factory PrinterSettings.fromJson(Map<String, dynamic> json) {
+    final connName = json['connectionType']?.toString();
+    final paperName = json['paperSize']?.toString();
+    return PrinterSettings(
+      connectionType: connName == PrinterConnectionType.network.name
+          ? PrinterConnectionType.network
+          : PrinterConnectionType.bluetooth,
+      paperSize: paperName == ReceiptPaperSize.mm58.name
+          ? ReceiptPaperSize.mm58
+          : ReceiptPaperSize.mm80,
+      networkIp: json['networkIp']?.toString() ?? '192.168.1.200',
+      networkPort: (json['networkPort'] as num?)?.toInt() ?? 9100,
+      bluetoothName: json['bluetoothName']?.toString() ?? '',
+      bluetoothAddress: json['bluetoothAddress']?.toString() ?? '',
+      useBurmeseRasterPrint: json['useBurmeseRasterPrint'] as bool? ?? true,
+      autoCut: json['autoCut'] as bool? ?? true,
+      openCashDrawer: json['openCashDrawer'] as bool? ?? true,
     );
   }
 }
 
 /// Receipt printing service for 58mm and 80mm ESC/POS printers.
 class ReceiptPrinterService {
-  const ReceiptPrinterService();
+  const ReceiptPrinterService({
+    BluetoothPrinterChannel? bluetoothChannel,
+    ReceiptRasterBuilder? rasterBuilder,
+  })  : _bluetoothChannel = bluetoothChannel ?? const BluetoothPrinterChannel(),
+        _rasterBuilder = rasterBuilder ?? const ReceiptRasterBuilder();
+
+  final BluetoothPrinterChannel _bluetoothChannel;
+  final ReceiptRasterBuilder _rasterBuilder;
+
+  BluetoothPrinterChannel get bluetoothChannel => _bluetoothChannel;
 
   /// Sanitize text to standard ASCII/Latin1 range so ESC/POS generators do not fail
   static String _cleanAscii(String text, {String fallback = ''}) {
@@ -511,6 +595,136 @@ class ReceiptPrinterService {
     }
 
     return bytes;
+  }
+
+  /// Generate Sale Receipt ESC/POS bytes using Burmese Unicode raster bitmap
+  /// when enabled (ideal for Xprinter XP-80T Bluetooth), falling back to ASCII text.
+  Future<List<int>> generateSmartReceiptBytes({
+    required SaleTransaction transaction,
+    required PrinterSettings settings,
+  }) async {
+    if (settings.useBurmeseRasterPrint) {
+      try {
+        final rasterBytes = await _rasterBuilder.buildSaleReceiptBytes(
+          transaction: transaction,
+          widthPx: settings.rasterWidthPx,
+          autoCut: settings.autoCut,
+          openCashDrawer: settings.openCashDrawer,
+        );
+        if (rasterBytes.isNotEmpty) return rasterBytes;
+      } catch (_) {
+        // Fall through to standard ASCII ESC/POS command generation
+      }
+    }
+    return generateReceiptBytes(
+      transaction: transaction,
+      settings: settings,
+    );
+  }
+
+  /// Generate Salary Payslip ESC/POS bytes using Burmese Unicode raster bitmap
+  /// when enabled, falling back cleanly to ASCII ESC/POS text.
+  Future<List<int>> generateSmartPayslipBytes({
+    required Payroll payroll,
+    required String branchName,
+    required PrinterSettings settings,
+  }) async {
+    if (settings.useBurmeseRasterPrint) {
+      try {
+        final rasterBytes = await _rasterBuilder.buildPayslipBytes(
+          payroll: payroll,
+          branchName: branchName,
+          widthPx: settings.rasterWidthPx,
+          autoCut: settings.autoCut,
+        );
+        if (rasterBytes.isNotEmpty) return rasterBytes;
+      } catch (_) {
+        // Fall through to standard ASCII ESC/POS command generation
+      }
+    }
+    return generatePayslipBytes(
+      payroll: payroll,
+      branchName: branchName,
+      settings: settings,
+    );
+  }
+
+  /// Generate Test Print ESC/POS bytes for verifying printer connection & paper alignment.
+  Future<List<int>> generateTestBytes({
+    required PrinterSettings settings,
+  }) async {
+    if (settings.useBurmeseRasterPrint) {
+      try {
+        final rasterBytes = await _rasterBuilder.buildTestPrintBytes(
+          connectionSummary: settings.connectionLabel,
+          paperLabel: settings.paperSizeLabel,
+          widthPx: settings.rasterWidthPx,
+          autoCut: settings.autoCut,
+        );
+        if (rasterBytes.isNotEmpty) return rasterBytes;
+      } catch (_) {
+        // Fall through to plain ASCII test slip
+      }
+    }
+
+    final profile = await CapabilityProfile.load();
+    final paper = settings.paperSize == ReceiptPaperSize.mm58
+        ? PaperSize.mm58
+        : PaperSize.mm80;
+    final generator = Generator(paper, profile);
+    List<int> bytes = [];
+    bytes += generator.reset();
+    bytes += generator.text(
+      'Shwe Nanthar Myaing POS',
+      styles: const PosStyles(align: PosAlign.center, bold: true),
+    );
+    bytes += generator.text(
+      'PRINTER TEST SLIP',
+      styles: const PosStyles(align: PosAlign.center, bold: true),
+    );
+    bytes += generator.hr(ch: '-');
+    bytes += generator.text('Mode: ${_cleanAscii(settings.connectionType.name)}');
+    bytes += generator.text('Target: ${_cleanAscii(settings.connectionLabel, fallback: 'Printer')}');
+    bytes += generator.text('Paper: ${_cleanAscii(settings.paperSizeLabel)}');
+    bytes += generator.text('Printer Connection OK!');
+    bytes += generator.feed(2);
+    if (settings.autoCut) {
+      bytes += generator.cut();
+    }
+    return bytes;
+  }
+
+  /// Send raw ESC/POS bytes via Bluetooth Classic SPP or LAN depending on settings.
+  Future<PrintResult> printBytes({
+    required List<int> bytes,
+    required PrinterSettings settings,
+  }) {
+    if (settings.connectionType == PrinterConnectionType.bluetooth) {
+      return printOverBluetooth(
+        bytes: bytes,
+        address: settings.bluetoothAddress,
+      );
+    }
+    return printOverNetwork(
+      bytes: bytes,
+      host: settings.networkIp,
+      port: settings.networkPort,
+    );
+  }
+
+  /// Send raw ESC/POS bytes to a paired Android Bluetooth thermal printer.
+  Future<PrintResult> printOverBluetooth({
+    required List<int> bytes,
+    required String address,
+  }) async {
+    final op = await _bluetoothChannel.printBytes(
+      address: address,
+      bytes: bytes,
+    );
+    return PrintResult(
+      success: op.success,
+      message: op.message,
+    );
   }
 
   /// Send ESC/POS raw bytes to thermal printer over Network (LAN TCP Socket port 9100).

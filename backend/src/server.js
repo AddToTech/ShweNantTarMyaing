@@ -162,6 +162,8 @@ if (process.env.NODE_ENV !== 'test') {
         `ALTER TABLE branch_inventories ADD COLUMN IF NOT EXISTS approximate_quantity INT NOT NULL DEFAULT 0;
          ALTER TABLE purchase_items ADD COLUMN IF NOT EXISTS approximate_qty INT;
          ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS approximate_qty INT;
+         ALTER TABLE purchases ADD COLUMN IF NOT EXISTS client_request_id VARCHAR(80);
+         CREATE UNIQUE INDEX IF NOT EXISTS idx_purchases_client_request_id ON purchases(client_request_id) WHERE client_request_id IS NOT NULL;
          CREATE OR REPLACE FUNCTION apply_purchase_to_inventory(p_purchase_id UUID)
          RETURNS VOID AS $$
          DECLARE
