@@ -7,7 +7,10 @@ import '../../../../data/repositories/branch_repository.dart';
 import '../../../../domain/models/sale_transaction.dart';
 import '../../orders/view_models/order_history_notifier.dart';
 import '../../orders/widgets/order_detail_dialog.dart';
+import '../services/report_excel_exporter.dart';
+import '../view_models/report_product_breakdown.dart';
 import '../view_models/sales_transactions_report_notifier.dart';
+import 'report_view_mode_bar.dart';
 
 class SalesTransactionsTabView extends ConsumerStatefulWidget {
   const SalesTransactionsTabView({super.key});
@@ -20,6 +23,8 @@ class SalesTransactionsTabView extends ConsumerStatefulWidget {
 class _SalesTransactionsTabViewState
     extends ConsumerState<SalesTransactionsTabView> {
   final TextEditingController _searchCtrl = TextEditingController();
+  bool _isByProduct = false;
+  bool _isExporting = false;
 
   @override
   void dispose() {
@@ -69,6 +74,7 @@ class _SalesTransactionsTabViewState
 
     final filter = ref.watch(salesReportFilterProvider);
     final reportData = ref.watch(salesTransactionsReportProvider);
+    final productRows = ref.watch(salesReportProductsProvider);
 
     return Column(
       children: [
@@ -79,59 +85,56 @@ class _SalesTransactionsTabViewState
             color: AppColors.surface,
             border: Border(bottom: BorderSide(color: AppColors.border)),
           ),
-          child: Row(
-            children: [
-              // Date Chips
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceVariant,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.border),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                // Date Chips
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceVariant,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _dateChip(
+                        label: 'Today (ယနေ့)',
+                        selected: filter.dateFilter == SalesReportDateFilter.today,
+                        onTap: () => ref
+                            .read(salesReportFilterProvider.notifier)
+                            .setDateFilter(SalesReportDateFilter.today),
+                      ),
+                      _dateChip(
+                        label: 'This Month (ဒီလ)',
+                        selected:
+                            filter.dateFilter == SalesReportDateFilter.thisMonth,
+                        onTap: () => ref
+                            .read(salesReportFilterProvider.notifier)
+                            .setDateFilter(SalesReportDateFilter.thisMonth),
+                      ),
+                      _dateChip(
+                        label: filter.dateFilter == SalesReportDateFilter.custom &&
+                                filter.customStartDate != null &&
+                                filter.customEndDate != null
+                            ? '${dateFmt.format(filter.customStartDate!)} - ${dateFmt.format(filter.customEndDate!)}'
+                            : 'စိတ်ကြိုက်ရက်စွဲ (Custom)...',
+                        selected:
+                            filter.dateFilter == SalesReportDateFilter.custom,
+                        onTap: _pickCustomRange,
+                        icon: Icons.date_range_rounded,
+                      ),
+                    ],
+                  ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _dateChip(
-                      label: 'Today (ယနေ့)',
-                      selected: filter.dateFilter == SalesReportDateFilter.today,
-                      onTap: () => ref
-                          .read(salesReportFilterProvider.notifier)
-                          .setDateFilter(SalesReportDateFilter.today),
-                    ),
-                    _dateChip(
-                      label: 'Yesterday (မနေ့က)',
-                      selected: filter.dateFilter == SalesReportDateFilter.yesterday,
-                      onTap: () => ref
-                          .read(salesReportFilterProvider.notifier)
-                          .setDateFilter(SalesReportDateFilter.yesterday),
-                    ),
-                    _dateChip(
-                      label: 'This Month (ဒီလ)',
-                      selected: filter.dateFilter == SalesReportDateFilter.thisMonth,
-                      onTap: () => ref
-                          .read(salesReportFilterProvider.notifier)
-                          .setDateFilter(SalesReportDateFilter.thisMonth),
-                    ),
-                    _dateChip(
-                      label: filter.dateFilter == SalesReportDateFilter.custom &&
-                              filter.customStartDate != null &&
-                              filter.customEndDate != null
-                          ? '${dateFmt.format(filter.customStartDate!)} - ${dateFmt.format(filter.customEndDate!)}'
-                          : 'စိတ်ကြိုက်ရက်စွဲ (Custom)...',
-                      selected: filter.dateFilter == SalesReportDateFilter.custom,
-                      onTap: _pickCustomRange,
-                      icon: Icons.date_range_rounded,
-                    ),
-                  ],
-                ),
-              ),
 
-              const SizedBox(width: 12),
+                const SizedBox(width: 12),
 
-              // Search Box
-              Expanded(
-                child: Container(
+                // Search Box
+                Container(
+                  width: 220,
                   height: 38,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
@@ -153,7 +156,9 @@ class _SalesTransactionsTabViewState
                           style: TextStyle(
                               color: AppColors.textPrimary, fontSize: 12.5),
                           decoration: InputDecoration(
-                            hintText: 'ဘောက်ချာအမှတ်၊ ငွေကိုင်၊ ပစ္စည်း ရှာဖွေပါ...',
+                            hintText: _isByProduct
+                                ? 'ပစ္စည်းအမည်၊ SKU၊ ဘောက်ချာ ရှာရန်...'
+                                : 'ဘောက်ချာအမှတ်၊ ငွေကိုင်၊ ပစ္စည်း ရှာဖွေပါ...',
                             hintStyle: TextStyle(
                                 color: AppColors.textMuted, fontSize: 11.5),
                             border: InputBorder.none,
@@ -163,7 +168,8 @@ class _SalesTransactionsTabViewState
                                     onTap: () {
                                       _searchCtrl.clear();
                                       ref
-                                          .read(salesReportFilterProvider.notifier)
+                                          .read(
+                                              salesReportFilterProvider.notifier)
                                           .setSearchQuery('');
                                     },
                                     child: Icon(Icons.close_rounded,
@@ -176,9 +182,8 @@ class _SalesTransactionsTabViewState
                     ],
                   ),
                 ),
-              ),
 
-              const SizedBox(width: 12),
+                const SizedBox(width: 12),
 
               // Branch Selector
               Container(
@@ -236,7 +241,9 @@ class _SalesTransactionsTabViewState
                 ),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
-                    value: filter.paymentMethod,
+                    value: filter.paymentMethod == 'credit'
+                        ? 'all'
+                        : filter.paymentMethod,
                     dropdownColor: AppColors.surfaceVariant,
                     icon: const Icon(Icons.arrow_drop_down_rounded,
                         color: AppColors.primary),
@@ -265,12 +272,6 @@ class _SalesTransactionsTabViewState
                             style: TextStyle(
                                 color: AppColors.textPrimary, fontSize: 12)),
                       ),
-                      DropdownMenuItem(
-                        value: 'credit',
-                        child: Text('အကြွေး (Credit)',
-                            style: TextStyle(
-                                color: AppColors.textPrimary, fontSize: 12)),
-                      ),
                     ],
                     onChanged: (val) {
                       if (val != null) {
@@ -284,10 +285,40 @@ class _SalesTransactionsTabViewState
               ),
             ],
           ),
+          ),
         ),
 
+        // ── View Mode Switcher: By Voucher vs By Product ────────
+        ReportViewModeBar(
+          isByProduct: _isByProduct,
+          voucherCount: reportData.transactions.length,
+          productCount: productRows.length,
+          isExporting: _isExporting,
+          onSelectByProduct: (val) => setState(() => _isByProduct = val),
+          onExportExcel: () async {
+            setState(() => _isExporting = true);
+            try {
+              await ReportExcelExporter.exportSalesReport(
+                reportData: reportData,
+                productRows: productRows,
+                byProductFirst: _isByProduct,
+              );
+            } finally {
+              if (mounted) setState(() => _isExporting = false);
+            }
+          },
+        ),
+
+        if (_isByProduct)
+          ReportProductCategoryFilterBar(
+            filterProvider: salesProductFilterProvider,
+          ),
+
         // ── Data Table Header ─────────────────────────────────
-        Container(
+        if (_isByProduct)
+          _buildProductTableHeader()
+        else
+          Container(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
           decoration: BoxDecoration(
             color: AppColors.navRailBg,
@@ -374,7 +405,9 @@ class _SalesTransactionsTabViewState
               await ref.read(branchesProvider.notifier).loadBranches();
               final _ = await ref.refresh(remoteSalesProvider.future);
             },
-            child: reportData.transactions.isEmpty
+            child: _isByProduct
+                ? _buildProductsList(productRows, currencyFmt)
+                : (reportData.transactions.isEmpty
                 ? CustomScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     slivers: [
@@ -553,12 +586,15 @@ class _SalesTransactionsTabViewState
                       ),
                     );
                   },
-                ),
+                )),
           ),
         ),
 
         // ── Summary Footer ────────────────────────────────────
-        Container(
+        if (_isByProduct)
+          _buildProductsFooter(productRows, currencyFmt)
+        else
+          Container(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           decoration: BoxDecoration(
             color: AppColors.navRailBg,
@@ -574,38 +610,42 @@ class _SalesTransactionsTabViewState
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Cash Collected
+                        _footerMetric(
+                          label: 'ငွေသား (Cash)',
+                          value: '${currencyFmt.format(reportData.totalCash)} Ks',
+                          color: AppColors.primary,
+                        ),
+                        const SizedBox(width: 24),
 
-              // Cash Collected
-              _footerMetric(
-                label: 'ငွေသား (Cash)',
-                value: '${currencyFmt.format(reportData.totalCash)} Ks',
-                color: AppColors.primary,
-              ),
-              const SizedBox(width: 24),
+                        // Digital Pay
+                        _footerMetric(
+                          label: 'ဒီဂျစ်တယ် (KPay/Wave)',
+                          value: '${currencyFmt.format(reportData.totalDigital)} Ks',
+                          color: const Color(0xFF38BDF8),
+                        ),
+                        const SizedBox(width: 24),
 
-              // Digital Pay
-              _footerMetric(
-                label: 'ဒီဂျစ်တယ် (KPay/Wave)',
-                value: '${currencyFmt.format(reportData.totalDigital)} Ks',
-                color: const Color(0xFF38BDF8),
-              ),
-              const SizedBox(width: 24),
-
-              // Total Credit
-              _footerMetric(
-                label: 'အကြွေး (Credit)',
-                value: '${currencyFmt.format(reportData.totalCredit)} Ks',
-                color: AppColors.warning,
-              ),
-              const SizedBox(width: 24),
-
-              // Total Net Sales
-              _footerMetric(
-                label: 'စုစုပေါင်း အရောင်းရငွေ (NET SALES)',
-                value: '${currencyFmt.format(reportData.totalNetSales)} Ks',
-                color: AppColors.accent,
-                isLarge: true,
+                        // Total Net Sales
+                        _footerMetric(
+                          label: 'စုစုပေါင်း အရောင်းရငွေ (NET SALES)',
+                          value: '${currencyFmt.format(reportData.totalNetSales)} Ks',
+                          color: AppColors.accent,
+                          isLarge: true,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
@@ -679,6 +719,328 @@ class _SalesTransactionsTabViewState
           fontSize: 10.5,
           fontWeight: FontWeight.bold,
         ),
+      ),
+    );
+  }
+
+  Widget _buildProductTableHeader() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.navRailBg,
+        border: Border(bottom: BorderSide(color: AppColors.border)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: Text('ပစ္စည်းအမည် (PRODUCT)',
+                style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold)),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text('ကဏ္ဍ / မူရင်း (CATEGORY)',
+                style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold)),
+          ),
+          SizedBox(
+            width: 115,
+            child: Text('ရောင်းရအရေ (QTY)',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold)),
+          ),
+          SizedBox(
+            width: 90,
+            child: Text('ဘောက်ချာ',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold)),
+          ),
+          SizedBox(
+            width: 115,
+            child: Text('ပျမ်းမျှဈေး',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold)),
+          ),
+          SizedBox(
+            width: 120,
+            child: Text('အရင်း (COST)',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold)),
+          ),
+          SizedBox(
+            width: 130,
+            child: Text('ရငွေ (REVENUE)',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold)),
+          ),
+          SizedBox(
+            width: 125,
+            child: Text('အမြတ် (PROFIT)',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProductsList(
+    List<SoldProductBreakdownItem> rows,
+    NumberFormat currencyFmt,
+  ) {
+    if (rows.isEmpty) {
+      return CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.inventory_2_outlined,
+                      size: 48, color: AppColors.textMuted),
+                  const SizedBox(height: 12),
+                  Text(
+                    'စစ်ထုတ်ချက်နှင့် ကိုက်ညီသော ရောင်းရပစ္စည်း မရှိပါ',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'ရက်စွဲ၊ ဆိုင်ခွဲ သို့မဟုတ် Category/Origin filter ကို ပြောင်းကြည့်ပါ',
+                    style: TextStyle(
+                        color: AppColors.textSecondary, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return ListView.separated(
+      physics: const AlwaysScrollableScrollPhysics(),
+      itemCount: rows.length,
+      separatorBuilder: (_, __) =>
+          Divider(height: 1, thickness: 1, color: AppColors.border),
+      itemBuilder: (context, index) {
+        final p = rows[index];
+        final qtyStr = p.isKgItem
+            ? '${MockProduct.formatQty(p.totalQuantity)} Kg'
+            : '${MockProduct.formatQty(p.totalQuantity)} ခု';
+
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      p.productName,
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (p.sku.isNotEmpty)
+                      Text(
+                        'SKU: ${p.sku}',
+                        style:
+                            TextStyle(color: AppColors.textMuted, fontSize: 10.5),
+                      ),
+                  ],
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    if (p.categoryLabel.isNotEmpty)
+                      Text(
+                        p.subcategoryLabel.isNotEmpty
+                            ? '${p.categoryLabel} · ${p.subcategoryLabel}'
+                            : p.categoryLabel,
+                        style: TextStyle(
+                            color: AppColors.textSecondary, fontSize: 11.5),
+                      ),
+                    if (p.originLabel.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceVariant,
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Text(
+                          p.originLabel,
+                          style: TextStyle(
+                              color: AppColors.textSecondary, fontSize: 10),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                width: 115,
+                child: Column(
+                  children: [
+                    Text(
+                      qtyStr,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (p.totalApproxQty > 0)
+                      Text(
+                        '(~${p.totalApproxQty} ခု)',
+                        style:
+                            TextStyle(color: AppColors.textMuted, fontSize: 10),
+                      ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                width: 90,
+                child: Text(
+                  '${p.voucherCount} စောင်',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: AppColors.textSecondary, fontSize: 12),
+                ),
+              ),
+              SizedBox(
+                width: 115,
+                child: Text(
+                  '${currencyFmt.format(p.avgUnitPrice.round())} Ks',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                      color: AppColors.textSecondary, fontSize: 12),
+                ),
+              ),
+              SizedBox(
+                width: 120,
+                child: Text(
+                  '${currencyFmt.format(p.totalCost)} Ks',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                      color: AppColors.textSecondary, fontSize: 12),
+                ),
+              ),
+              SizedBox(
+                width: 130,
+                child: Text(
+                  '${currencyFmt.format(p.totalRevenue)} Ks',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    color: AppColors.accent,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 125,
+                child: Text(
+                  '${currencyFmt.format(p.totalProfit)} Ks',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color:
+                        p.totalProfit >= 0 ? AppColors.success : AppColors.error,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildProductsFooter(
+    List<SoldProductBreakdownItem> rows,
+    NumberFormat currencyFmt,
+  ) {
+    final totalRevenue = rows.fold(0.0, (s, e) => s + e.totalRevenue);
+    final totalCost = rows.fold(0.0, (s, e) => s + e.totalCost);
+    final totalProfit = totalRevenue - totalCost;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+      decoration: BoxDecoration(
+        color: AppColors.navRailBg,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: Row(
+        children: [
+          Text(
+            'စုစုပေါင်း ပစ္စည်း ${rows.length} မျိုး',
+            style: TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const Spacer(),
+          _footerMetric(
+            label: 'အရင်းစုစုပေါင်း (COST)',
+            value: '${currencyFmt.format(totalCost)} Ks',
+            color: AppColors.textSecondary,
+          ),
+          const SizedBox(width: 24),
+          _footerMetric(
+            label: 'အမြတ် (PROFIT)',
+            value: '${currencyFmt.format(totalProfit)} Ks',
+            color: totalProfit >= 0 ? AppColors.success : AppColors.error,
+          ),
+          const SizedBox(width: 24),
+          _footerMetric(
+            label: 'စုစုပေါင်း ရငွေ (REVENUE)',
+            value: '${currencyFmt.format(totalRevenue)} Ks',
+            color: AppColors.accent,
+            isLarge: true,
+          ),
+        ],
       ),
     );
   }

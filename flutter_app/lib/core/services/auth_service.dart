@@ -168,10 +168,11 @@ class AuthService extends ChangeNotifier {
             response = await http
                 .post(fallbackUri, headers: headers, body: jsonEncode(payload))
                 .timeout(AppConstants.apiTimeout);
-            // Succeeded with fallback, remember this base URL
-            final newBase = fallbackUri.toString().replaceAll('/auth/login', '');
-            AppConstants.setResolvedApiBaseUrl(newBase);
-            debugPrint('[AuthService] ✅ Fallback host succeeded! Saved base URL: $newBase');
+            if (response.statusCode >= 200 && response.statusCode < 400) {
+              // Succeeded with fallback, remember clean base URL without leaking endpoint or query params
+              AppConstants.setResolvedBaseUrlFromFallback(fallbackUri);
+              debugPrint('[AuthService] ✅ Fallback host succeeded! Saved base URL: ${AppConstants.apiBaseUrl}');
+            }
           } catch (retryErr, retrySt) {
             HttpLogger.logError(method: 'POST', uri: fallbackUri, error: retryErr, duration: retrySw.elapsed, stackTrace: retrySt);
             final errStr = retryErr.toString().toLowerCase();
@@ -334,8 +335,9 @@ class AuthService extends ChangeNotifier {
             response = await http
                 .post(fallbackUri, headers: headers, body: jsonEncode(payload))
                 .timeout(AppConstants.apiTimeout);
-            final newBase = fallbackUri.toString().replaceAll('/auth/refresh', '');
-            AppConstants.setResolvedApiBaseUrl(newBase);
+            if (response.statusCode >= 200 && response.statusCode < 400) {
+              AppConstants.setResolvedBaseUrlFromFallback(fallbackUri);
+            }
           } catch (_) {
             return false;
           }
@@ -456,13 +458,6 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Helper to get fallback URI between 10.0.2.2 and localhost on Android
-  Uri? _getFallbackUri(Uri original) {
-    if (original.host == '10.0.2.2') {
-      return original.replace(host: 'localhost');
-    } else if (original.host == 'localhost' || original.host == '127.0.0.1') {
-      return original.replace(host: '10.0.2.2');
-    }
-    return null;
-  }
+  /// Helper to get fallback URI for transient Android connection failover
+  Uri? _getFallbackUri(Uri original) => AppConstants.getFallbackUri(original);
 }

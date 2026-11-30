@@ -438,7 +438,7 @@ router.delete('/purchases/:id', requireRole('owner', 'manager'), requireDeletePe
 
     const lookupRes = await client.query(
       isUuid
-        ? 'SELECT id, purchase_no, branch_id FROM purchases WHERE id = $1 OR purchase_no = $1 LIMIT 1'
+        ? 'SELECT id, purchase_no, branch_id FROM purchases WHERE id = $1 LIMIT 1'
         : 'SELECT id, purchase_no, branch_id FROM purchases WHERE purchase_no = $1 LIMIT 1',
       [id]
     );
@@ -461,7 +461,7 @@ router.delete('/purchases/:id', requireRole('owner', 'manager'), requireDeletePe
         await client.query(
           `UPDATE branch_inventories
            SET stock_quantity = GREATEST(0, stock_quantity - $1),
-               approximate_quantity = GREATEST(0, approximate_quantity - COALESCE($4, 0)),
+               approximate_quantity = GREATEST(0, COALESCE(approximate_quantity, 0) - COALESCE($4, 0)),
                updated_at = NOW()
            WHERE branch_id = $2 AND product_id = $3`,
           [item.quantity, purchase.branch_id, item.product_id, item.approximate_qty || 0]

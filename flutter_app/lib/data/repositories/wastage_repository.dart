@@ -118,7 +118,7 @@ class WastageRepository {
       'reason': _reasonToBackend(reason),
       'notes': notes,
       'description': notes,
-      'createdAt': now.toIso8601String(),
+      'createdAt': now.toUtc().toIso8601String(),
     };
 
     try {

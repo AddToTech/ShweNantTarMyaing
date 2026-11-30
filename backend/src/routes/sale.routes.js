@@ -378,7 +378,7 @@ router.delete('/sales/:id', authenticate, requireDeletePermission, async (req, r
 
     const lookupRes = await client.query(
       isUuid
-        ? 'SELECT id, receipt_no, branch_id FROM sales WHERE id = $1 OR receipt_no = $1 LIMIT 1'
+        ? 'SELECT id, receipt_no, branch_id FROM sales WHERE id = $1 LIMIT 1'
         : 'SELECT id, receipt_no, branch_id FROM sales WHERE receipt_no = $1 LIMIT 1',
       [id]
     );

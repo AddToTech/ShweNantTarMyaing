@@ -3,6 +3,7 @@
 // ============================================================
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/network/api_exception.dart';
 import '../../../../data/mock/mock_products.dart';
 import '../../../../data/mock/mock_purchases.dart';
 import '../../../../data/repositories/purchase_repository.dart';
@@ -137,18 +138,23 @@ class PurchaseState {
   const PurchaseState({
     this.purchases = const [],
     this.isLoading = true,
+    this.lastError,
   });
 
   final List<Purchase> purchases;
   final bool isLoading;
+  final String? lastError;
 
   PurchaseState copyWith({
     List<Purchase>? purchases,
     bool? isLoading,
+    String? lastError,
+    bool clearError = false,
   }) =>
       PurchaseState(
         purchases: purchases ?? this.purchases,
         isLoading: isLoading ?? this.isLoading,
+        lastError: clearError ? null : (lastError ?? this.lastError),
       );
 }
 
@@ -271,15 +277,63 @@ class PurchaseNotifier extends Notifier<PurchaseState> {
   }
 
   /// Void/delete a purchase invoice on backend, remove from state, and refresh branch stocks.
-  Future<bool> deletePurchase(String purchaseId) async {
+  Future<bool> deletePurchase(String purchaseId, {String? purchaseNo}) async {
+    state = state.copyWith(clearError: true);
+    final trimmedId = purchaseId.trim();
+    final trimmedNo = (purchaseNo ?? '').trim();
+    // Prefer unique purchaseNo first when available so live servers without the
+    // `id = $1::uuid` SQL fix avoid the UUID/VARCHAR type conflict on DELETE.
+    final candidates = <String>[
+      if (trimmedNo.isNotEmpty) trimmedNo,
+      if (trimmedId.isNotEmpty && trimmedId != trimmedNo) trimmedId,
+    ];
+    if (candidates.isEmpty) {
+      state = state.copyWith(lastError: 'Invalid purchase ID');
+      return false;
+    }
+
     try {
-      await ref.read(purchaseRepositoryProvider).deletePurchase(purchaseId);
+      final repo = ref.read(purchaseRepositoryProvider);
+      Object? lastFailure;
+      var deleted = false;
+      for (final candidate in candidates) {
+        try {
+          await repo.deletePurchase(candidate);
+          deleted = true;
+          break;
+        } on ApiException catch (e) {
+          lastFailure = e;
+          // Do not retry auth/permission errors with another identifier.
+          if (e.statusCode == 401 || e.statusCode == 403) rethrow;
+        } catch (e) {
+          lastFailure = e;
+        }
+      }
+      if (!deleted) {
+        if (lastFailure != null) throw lastFailure;
+        return false;
+      }
+
       state = state.copyWith(
-        purchases: state.purchases.where((p) => p.id != purchaseId).toList(),
+        purchases: state.purchases
+            .where((p) =>
+                p.id != purchaseId &&
+                (purchaseNo == null || p.purchaseNo != purchaseNo))
+            .toList(),
+        clearError: true,
       );
-      await ref.read(inventoryProvider.notifier).loadAllBranchStocks();
+      try {
+        await Future.wait([
+          ref.read(inventoryProvider.notifier).loadAllBranchStocks(),
+          ref.read(catalogProvider.notifier).loadProducts(),
+        ]);
+      } catch (_) {}
       return true;
-    } catch (_) {
+    } on ApiException catch (e) {
+      state = state.copyWith(lastError: e.message);
+      return false;
+    } catch (e) {
+      state = state.copyWith(lastError: e.toString());
       return false;
     }
   }

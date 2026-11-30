@@ -12,12 +12,14 @@ import '../../../../data/repositories/branch_repository.dart';
 import '../../purchases/view_models/purchase_notifier.dart';
 import '../../purchases/view_models/vendor_notifier.dart';
 import '../../purchases/views/purchase_screen.dart';
+import '../services/report_excel_exporter.dart';
 import '../view_models/purchases_report_notifier.dart';
+import '../view_models/report_product_breakdown.dart';
+import 'report_view_mode_bar.dart';
 
 enum _PurchasesViewSection {
   vouchers,
-  byVendor,
-  byCategory,
+  byProduct,
 }
 
 class PurchasesTabView extends ConsumerStatefulWidget {
@@ -30,6 +32,7 @@ class PurchasesTabView extends ConsumerStatefulWidget {
 class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
   final TextEditingController _searchCtrl = TextEditingController();
   _PurchasesViewSection _section = _PurchasesViewSection.vouchers;
+  bool _isExporting = false;
 
   @override
   void dispose() {
@@ -76,6 +79,7 @@ class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
     final dateFmt = DateFormat('yyyy-MM-dd');
     final filter = ref.watch(purchasesReportFilterProvider);
     final reportData = ref.watch(purchasesReportDataProvider);
+    final productRows = ref.watch(purchasesReportProductsProvider);
     final vendors = ref.watch(activeVendorsProvider);
 
     return Column(
@@ -117,22 +121,6 @@ class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
                         onTap: () => ref
                             .read(purchasesReportFilterProvider.notifier)
                             .setDateFilter(PurchasesReportDateFilter.today),
-                      ),
-                      _dateChip(
-                        label: 'Yesterday (မနေ့က)',
-                        selected: filter.dateFilter ==
-                            PurchasesReportDateFilter.yesterday,
-                        onTap: () => ref
-                            .read(purchasesReportFilterProvider.notifier)
-                            .setDateFilter(PurchasesReportDateFilter.yesterday),
-                      ),
-                      _dateChip(
-                        label: 'This Week (ဒီအပတ်)',
-                        selected: filter.dateFilter ==
-                            PurchasesReportDateFilter.thisWeek,
-                        onTap: () => ref
-                            .read(purchasesReportFilterProvider.notifier)
-                            .setDateFilter(PurchasesReportDateFilter.thisWeek),
                       ),
                       _dateChip(
                         label: 'This Month (ဒီလ)',
@@ -193,59 +181,6 @@ class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
                           ref
                               .read(purchasesReportFilterProvider.notifier)
                               .setBranch(val);
-                        }
-                      },
-                    ),
-                  ),
-                ),
-
-                const SizedBox(width: 10),
-
-                // Payment Status Filter Dropdown
-                Container(
-                  height: 38,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceVariant,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: filter.paymentStatus,
-                      dropdownColor: AppColors.surfaceVariant,
-                      icon: const Icon(Icons.arrow_drop_down_rounded,
-                          color: AppColors.primary),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'all',
-                          child: Text('ငွေပေးချေမှု အားလုံး',
-                              style: TextStyle(fontSize: 12)),
-                        ),
-                        DropdownMenuItem(
-                          value: 'paid',
-                          child: Text('ငွေကြေ (Paid)',
-                              style: TextStyle(
-                                  fontSize: 12, color: AppColors.success)),
-                        ),
-                        DropdownMenuItem(
-                          value: 'partial',
-                          child: Text('တစ်စိတ်ပေး (Partial)',
-                              style: TextStyle(
-                                  fontSize: 12, color: AppColors.warning)),
-                        ),
-                        DropdownMenuItem(
-                          value: 'unpaid',
-                          child: Text('အကြွေး (Unpaid)',
-                              style: TextStyle(
-                                  fontSize: 12, color: AppColors.error)),
-                        ),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          ref
-                              .read(purchasesReportFilterProvider.notifier)
-                              .setPaymentStatus(val);
                         }
                       },
                     ),
@@ -394,24 +329,7 @@ class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
                     ),
                     const SizedBox(width: 14),
 
-                    // Card 3: Outstanding Payables
-                    Expanded(
-                      child: _kpiCard(
-                        title: 'OUTSTANDING DUE (ပေးရန်ကျန် အကြွေး)',
-                        value:
-                            '${currencyFmt.format(reportData.totalOutstanding)} Ks',
-                        subtext: reportData.totalOutstanding > 0
-                            ? 'ပေးချေရန် ကျန်ရှိနေသေးသည်'
-                            : 'ကြွေးကျန် မရှိပါ',
-                        icon: Icons.pending_actions_rounded,
-                        accentColor: reportData.totalOutstanding > 0
-                            ? AppColors.error
-                            : AppColors.textMuted,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-
-                    // Card 4: Suppliers Count
+                    // Card 3: Suppliers Count
                     Expanded(
                       child: _kpiCard(
                         title: 'SUPPLIERS (ကုန်သည် အရေအတွက်)',
@@ -426,41 +344,51 @@ class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
 
                 const SizedBox(height: 20),
 
-                // ── Section Selector Pills ──────────────────────────
-                Row(
-                  children: [
-                    _sectionPill(
-                      icon: Icons.receipt_long_rounded,
-                      label: 'အဝယ်ဘောင်ချာများ (${reportData.purchases.length})',
-                      selected: _section == _PurchasesViewSection.vouchers,
-                      onTap: () => setState(
-                          () => _section = _PurchasesViewSection.vouchers),
+                // ── Section Selector Pills (By Voucher / By Product) ─
+                Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ReportViewModeBar(
+                          isByProduct:
+                              _section == _PurchasesViewSection.byProduct,
+                          voucherCount: reportData.purchases.length,
+                          productCount: productRows.length,
+                          isExporting: _isExporting,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          onSelectByProduct: (isProd) => setState(() {
+                            _section = isProd
+                                ? _PurchasesViewSection.byProduct
+                                : _PurchasesViewSection.vouchers;
+                          }),
+                          onExportExcel: () async {
+                            setState(() => _isExporting = true);
+                            try {
+                              await ReportExcelExporter.exportPurchasesReport(
+                                purchases: reportData.purchases,
+                                productRows: productRows,
+                                byProductFirst:
+                                    _section == _PurchasesViewSection.byProduct,
+                              );
+                            } finally {
+                              if (mounted) setState(() => _isExporting = false);
+                            }
+                          },
+                        ),
+                        if (_section == _PurchasesViewSection.byProduct)
+                          ReportProductCategoryFilterBar(
+                            filterProvider: purchasesProductFilterProvider,
+                          ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    _sectionPill(
-                      icon: Icons.business_rounded,
-                      label:
-                          'ကုန်သည်အလိုက် (${reportData.vendorSummaries.length})',
-                      selected: _section == _PurchasesViewSection.byVendor,
-                      onTap: () => setState(
-                          () => _section = _PurchasesViewSection.byVendor),
-                    ),
-                    const SizedBox(width: 8),
-                    _sectionPill(
-                      icon: Icons.category_rounded,
-                      label:
-                          'ပစ္စည်းကဏ္ဍအလိုက် (${reportData.categorySummaries.length})',
-                      selected: _section == _PurchasesViewSection.byCategory,
-                      onTap: () => setState(
-                          () => _section = _PurchasesViewSection.byCategory),
-                    ),
-                    const Spacer(),
-                    Text(
-                      'စာရင်းစုစုပေါင်း ${reportData.purchases.length} ခု တွေ့ရှိပါသည်',
-                      style: TextStyle(
-                          color: AppColors.textMuted, fontSize: 12),
-                    ),
-                  ],
+                  ),
                 ),
 
                 const SizedBox(height: 14),
@@ -469,10 +397,8 @@ class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
                 switch (_section) {
                   _PurchasesViewSection.vouchers =>
                     _buildVouchersTable(reportData, currencyFmt, dateFmt),
-                  _PurchasesViewSection.byVendor =>
-                    _buildVendorsView(reportData, currencyFmt),
-                  _PurchasesViewSection.byCategory =>
-                    _buildCategoryView(reportData, currencyFmt),
+                  _PurchasesViewSection.byProduct =>
+                    _buildProductsView(productRows, currencyFmt),
                 },
               ],
             ),
@@ -578,51 +504,6 @@ class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
     );
   }
 
-  // ── Section Pill button ───────────────────────────────────────────
-  Widget _sectionPill({
-    required IconData icon,
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected
-              ? AppColors.primary.withValues(alpha: 0.15)
-              : AppColors.surface,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? AppColors.primary : AppColors.border,
-            width: selected ? 1.5 : 1,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: selected ? AppColors.primary : AppColors.textSecondary,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: selected ? FontWeight.bold : FontWeight.w600,
-                color: selected ? AppColors.primary : AppColors.textPrimary,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   // ── 1. Vouchers Table View ────────────────────────────────────────
   Widget _buildVouchersTable(
     PurchasesReportData data,
@@ -720,13 +601,6 @@ class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
                 SizedBox(
                   width: 110,
                   child: Text('ရှင်းပြီး (Ks)',
-                      textAlign: TextAlign.right,
-                      style: TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.bold)),
-                ),
-                SizedBox(
-                  width: 110,
-                  child: Text('ကျန်ငွေ (Ks)',
                       textAlign: TextAlign.right,
                       style: TextStyle(
                           fontSize: 12, fontWeight: FontWeight.bold)),
@@ -888,24 +762,6 @@ class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
                         ),
                       ),
 
-                      // Balance Due
-                      SizedBox(
-                        width: 110,
-                        child: Text(
-                          p.balanceDue > 0
-                              ? '${currencyFmt.format(p.balanceDue)} Ks'
-                              : '—',
-                          textAlign: TextAlign.right,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.bold,
-                            color: p.balanceDue > 0
-                                ? AppColors.error
-                                : AppColors.textMuted,
-                          ),
-                        ),
-                      ),
-
                       // Payment Status Badge
                       SizedBox(
                         width: 120,
@@ -955,304 +811,287 @@ class _PurchasesTabViewState extends ConsumerState<PurchasesTabView> {
     );
   }
 
-  // ── 2. Vendors Summary View ───────────────────────────────────────
-  Widget _buildVendorsView(
-      PurchasesReportData data, NumberFormat currencyFmt) {
-    if (data.vendorSummaries.isEmpty) {
+  // ── 2. Purchased Products Table View ──────────────────────────────
+  Widget _buildProductsView(
+    List<PurchasedProductBreakdownItem> rows,
+    NumberFormat currencyFmt,
+  ) {
+    if (rows.isEmpty) {
       return Container(
-        padding: const EdgeInsets.all(40),
-        alignment: Alignment.center,
-        child: Text('ကုန်သည်အလိုက် စာရင်းမရှိပါ',
-            style: TextStyle(color: AppColors.textMuted)),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 60),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Column(
+          children: [
+            Icon(Icons.inventory_2_outlined,
+                size: 48, color: AppColors.textMuted.withValues(alpha: 0.4)),
+            const SizedBox(height: 12),
+            Text(
+              'စစ်ထုတ်ချက်နှင့် ကိုက်ညီသော ဝယ်ယူထားသည့် ပစ္စည်း မရှိပါ',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'ရက်စွဲ၊ ဆိုင်ခွဲ သို့မဟုတ် Category/Origin filter ကို ပြောင်းကြည့်ပါ',
+              style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+            ),
+          ],
+        ),
       );
     }
 
-    return LayoutBuilder(builder: (ctx, constraints) {
-      final crossAxisCount = constraints.maxWidth > 900 ? 2 : 1;
-      return GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: crossAxisCount,
-          crossAxisSpacing: 16,
-          mainAxisSpacing: 16,
-          mainAxisExtent: 180,
-        ),
-        itemCount: data.vendorSummaries.length,
-        itemBuilder: (ctx, index) {
-          final v = data.vendorSummaries[index];
-          final hasDebt = v.totalOutstanding > 0;
+    final totalCost = rows.fold(0.0, (s, r) => s + r.totalCost);
 
-          return Container(
-            padding: const EdgeInsets.all(16),
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: hasDebt
-                    ? AppColors.warning.withValues(alpha: 0.35)
-                    : AppColors.border,
-              ),
+              color: AppColors.surfaceVariant,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(13)),
+              border: Border(bottom: BorderSide(color: AppColors.border)),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: const Row(
               children: [
-                // Vendor Header
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: AppColors.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.storefront_rounded,
-                          size: 20, color: AppColors.primary),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            v.vendorName,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textPrimary,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            v.phone ?? 'ဖုန်းနံပါတ်မရှိ',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceVariant,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '${v.invoiceCount} ဘောင်ချာ',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
+                Expanded(
+                  flex: 3,
+                  child: Text('ပစ္စည်းအမည် (PRODUCT)',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 ),
-
-                const SizedBox(height: 14),
-
-                // Metrics row
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('ဝယ်ယူမှု စုစုပေါင်း',
-                              style: TextStyle(
-                                  fontSize: 10.5, color: AppColors.textMuted)),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${currencyFmt.format(v.totalPurchased)} Ks',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('ရှင်းပြီး ငွေ',
-                              style: TextStyle(
-                                  fontSize: 10.5, color: AppColors.textMuted)),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${currencyFmt.format(v.totalPaid)} Ks',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.success,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('ပေးရန်ကျန် အကြွေး',
-                              style: TextStyle(
-                                  fontSize: 10.5, color: AppColors.textMuted)),
-                          const SizedBox(height: 2),
-                          Text(
-                            hasDebt
-                                ? '${currencyFmt.format(v.totalOutstanding)} Ks'
-                                : '— ကြွေးကျန်မရှိ',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: hasDebt
-                                  ? AppColors.error
-                                  : AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                Expanded(
+                  flex: 2,
+                  child: Text('ကဏ္ဍ / မူရင်း (CATEGORY)',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 ),
-
-                const SizedBox(height: 12),
-
-                // Progress Bar of Payment Ratio
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: (v.paidPercentage / 100).clamp(0.0, 1.0),
-                    backgroundColor: AppColors.surfaceVariant,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      v.paidPercentage >= 100
-                          ? AppColors.success
-                          : AppColors.warning,
-                    ),
-                    minHeight: 6,
-                  ),
+                SizedBox(
+                  width: 120,
+                  child: Text('ဝယ်ယူအရေ (QTY)',
+                      textAlign: TextAlign.center,
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                ),
+                SizedBox(
+                  width: 95,
+                  child: Text('ဘောက်ချာ',
+                      textAlign: TextAlign.center,
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                ),
+                SizedBox(
+                  width: 120,
+                  child: Text('ပျမ်းမျှ ဝယ်ဈေး',
+                      textAlign: TextAlign.right,
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                ),
+                SizedBox(
+                  width: 135,
+                  child: Text('စုစုပေါင်း ဝယ်ငွေ (Ks)',
+                      textAlign: TextAlign.right,
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                ),
+                SizedBox(
+                  width: 85,
+                  child: Text('ဝေစု %',
+                      textAlign: TextAlign.right,
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 ),
               ],
             ),
-          );
-        },
-      );
-    });
-  }
-
-  // ── 3. Category Breakdown View ────────────────────────────────────
-  Widget _buildCategoryView(
-      PurchasesReportData data, NumberFormat currencyFmt) {
-    if (data.categorySummaries.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(40),
-        alignment: Alignment.center,
-        child: Text('ပစ္စည်းကဏ္ဍအလိုက် အဝယ်စာရင်း မရှိပါ',
-            style: TextStyle(color: AppColors.textMuted)),
-      );
-    }
-
-    return Column(
-      children: data.categorySummaries.map((cat) {
-        final iconEmoji = switch (cat.category) {
-          ProductCategory.plants => '🌿',
-          ProductCategory.pots => '🏺',
-          ProductCategory.chemicals => '🧪',
-          ProductCategory.tools => '✂️',
-          ProductCategory.others => '📦',
-          ProductCategory.all => '🏷️',
-        };
-
-        return Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppColors.border),
           ),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceVariant,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(iconEmoji,
-                        style: const TextStyle(fontSize: 18)),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          cat.categoryName,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.textPrimary,
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: rows.length,
+            separatorBuilder: (_, __) =>
+                Divider(height: 1, thickness: 1, color: AppColors.border),
+            itemBuilder: (context, index) {
+              final p = rows[index];
+              final qtyStr = p.isKgItem
+                  ? '${MockProduct.formatQty(p.totalQuantity)} Kg'
+                  : '${MockProduct.formatQty(p.totalQuantity)} ခု';
+              final sharePct =
+                  totalCost > 0 ? (p.totalCost / totalCost) * 100 : 0.0;
+
+              return Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            p.productName,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.textPrimary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                        Text(
-                          'စုစုပေါင်း ဝယ်ယူအရေအတွက်: ${cat.totalQuantity.toInt()} ခု',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ],
+                          if (p.sku.isNotEmpty)
+                            Text(
+                              'SKU: ${p.sku}',
+                              style: TextStyle(
+                                  fontSize: 10.5, color: AppColors.textMuted),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        '${currencyFmt.format(cat.totalAmount)} Ks',
+                    Expanded(
+                      flex: 2,
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          if (p.categoryLabel.isNotEmpty)
+                            Text(
+                              p.subcategoryLabel.isNotEmpty
+                                  ? '${p.categoryLabel} · ${p.subcategoryLabel}'
+                                  : p.categoryLabel,
+                              style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppColors.textSecondary),
+                            ),
+                          if (p.originLabel.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceVariant,
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(color: AppColors.border),
+                              ),
+                              child: Text(
+                                p.originLabel,
+                                style: TextStyle(
+                                    fontSize: 10,
+                                    color: AppColors.textSecondary),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(
+                      width: 120,
+                      child: Column(
+                        children: [
+                          Text(
+                            qtyStr,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          if (p.totalApproxQty > 0)
+                            Text(
+                              '(~${p.totalApproxQty} ခု)',
+                              style: TextStyle(
+                                  fontSize: 10, color: AppColors.textMuted),
+                            ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(
+                      width: 95,
+                      child: Text(
+                        '${p.voucherCount} စောင်',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 120,
+                      child: Text(
+                        '${currencyFmt.format(p.avgUnitCost.round())} Ks',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 135,
+                      child: Text(
+                        '${currencyFmt.format(p.totalCost)} Ks',
+                        textAlign: TextAlign.right,
                         style: const TextStyle(
-                          fontSize: 15,
+                          fontSize: 12.5,
                           fontWeight: FontWeight.bold,
                           color: AppColors.primary,
                         ),
                       ),
-                      Text(
-                        '${cat.percentageShare.toStringAsFixed(1)}% ဝေစု',
+                    ),
+                    SizedBox(
+                      width: 85,
+                      child: Text(
+                        '${sharePct.toStringAsFixed(1)}%',
+                        textAlign: TextAlign.right,
                         style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textSecondary,
-                        ),
+                            fontSize: 12, color: AppColors.textSecondary),
                       ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: (cat.percentageShare / 100).clamp(0.0, 1.0),
-                  backgroundColor: AppColors.surfaceVariant,
-                  valueColor:
-                      const AlwaysStoppedAnimation<Color>(AppColors.primary),
-                  minHeight: 6,
+                    ),
+                  ],
                 ),
-              ),
-            ],
+              );
+            },
           ),
-        );
-      }).toList(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: AppColors.navRailBg,
+              borderRadius:
+                  const BorderRadius.vertical(bottom: Radius.circular(13)),
+              border: Border(top: BorderSide(color: AppColors.border)),
+            ),
+            child: Row(
+              children: [
+                Text(
+                  'စုစုပေါင်း ပစ္စည်း ${rows.length} မျိုး',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  'စုစုပေါင်း ဝယ်ယူငွေ: ${currencyFmt.format(totalCost)} Ks',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

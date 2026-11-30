@@ -61,13 +61,49 @@ class AppConstants {
     _resolvedApiBaseUrl = sanitizeApiUrl(url);
   }
 
+  /// Resolves a clean `<scheme>://<host>[:port]/api/v1` base URL from a fallback request URI,
+  /// ignoring any endpoint path, query string, or fragment carried by [fallbackUri].
+  static void setResolvedBaseUrlFromFallback(Uri fallbackUri) {
+    final currentPath = Uri.parse(apiBaseUrl).path;
+    final cleanPath = currentPath.isEmpty ? '/api/v1' : currentPath;
+    final cleanBase = Uri(
+      scheme: fallbackUri.scheme,
+      userInfo: fallbackUri.userInfo.isEmpty ? null : fallbackUri.userInfo,
+      host: fallbackUri.host,
+      port: fallbackUri.hasPort ? fallbackUri.port : null,
+      path: cleanPath,
+    );
+    setResolvedApiBaseUrl(cleanBase.toString());
+  }
+
+  /// Maps primary/fallback API hosts for Android transient connection failover.
+  static Uri? getFallbackUri(Uri original) {
+    if (original.host == 'sntm.addtotechmm.com') {
+      return original.replace(scheme: 'http', host: '206.189.43.23', port: 80);
+    } else if (original.host == '206.189.43.23') {
+      return original.replace(scheme: 'https', host: 'sntm.addtotechmm.com', port: 443);
+    } else if (original.host == '10.0.2.2') {
+      return original.replace(host: 'localhost');
+    } else if (original.host == 'localhost' || original.host == '127.0.0.1') {
+      return original.replace(host: '10.0.2.2');
+    }
+    return null;
+  }
+
   /// Sanitizes any user or cloud input (e.g., '192.168.1.5:5001' or 'https://api.com') into standard 'http(s)://.../api/v1'
   static String sanitizeApiUrl(String input) {
     var url = input.trim();
     if (url.isEmpty) return defaultApiBaseUrl;
 
+    // Strip any stray query string or fragment so base URLs never leak parameters into subsequent paths
+    final queryIdx = url.indexOf('?');
+    if (queryIdx != -1) url = url.substring(0, queryIdx);
+    final hashIdx = url.indexOf('#');
+    if (hashIdx != -1) url = url.substring(0, hashIdx);
+
     // Remove trailing slashes
     url = url.replaceAll(RegExp(r'/+$'), '');
+    if (url.isEmpty) return defaultApiBaseUrl;
 
     // Add protocol if missing
     if (!url.startsWith('http://') && !url.startsWith('https://')) {

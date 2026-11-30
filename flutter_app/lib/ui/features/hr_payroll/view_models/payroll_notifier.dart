@@ -104,7 +104,7 @@ class PayrollNotifier extends Notifier<List<Payroll>> {
         'deductionAmount': deductionAmount,
         'deductionDescription': deductionDescription?.trim(),
         'paymentMethod': paymentMethod.code,
-        'paymentDate': (paymentDate ?? DateTime.now()).toIso8601String(),
+        'paymentDate': (paymentDate ?? DateTime.now()).toUtc().toIso8601String(),
         'notes': notes?.trim(),
       });
       state = [created, ...state];

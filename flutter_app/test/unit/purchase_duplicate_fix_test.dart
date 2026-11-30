@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sitepyoe/core/network/api_client.dart';
+import 'package:sitepyoe/core/network/api_exception.dart';
 import 'package:sitepyoe/core/services/auth_service.dart';
 import 'package:sitepyoe/core/theme/app_theme.dart';
 import 'package:sitepyoe/data/mock/mock_products.dart';
+import 'package:sitepyoe/data/models/app_permission.dart';
 import 'package:sitepyoe/data/models/app_user.dart';
 import 'package:sitepyoe/data/repositories/branch_repository.dart';
 import 'package:sitepyoe/data/repositories/purchase_repository.dart';
@@ -19,6 +21,7 @@ import 'package:sitepyoe/ui/features/purchases/view_models/vendor_notifier.dart'
 import 'package:sitepyoe/ui/features/purchases/views/purchase_screen.dart';
 import 'package:sitepyoe/ui/features/reports/view_models/purchases_report_notifier.dart';
 import 'package:sitepyoe/ui/features/settings/view_models/category_notifier.dart';
+import 'package:sitepyoe/ui/features/settings/view_models/permission_group_notifier.dart';
 import 'package:sitepyoe/ui/features/settings/view_models/plant_origin_notifier.dart';
 import 'package:sitepyoe/domain/models/plant_origin.dart';
 
@@ -26,14 +29,17 @@ class _SpyPurchaseRepository extends PurchaseRepository {
   _SpyPurchaseRepository({
     this.initialList = const [],
     this.delayCreate = Duration.zero,
+    this.deleteError,
   }) : super(apiClient: ApiClient(authService: AuthService()));
 
   final List<Purchase> initialList;
   final Duration delayCreate;
+  Exception? deleteError;
 
   int createCalls = 0;
   int deleteCalls = 0;
   String? lastClientRequestId;
+  String? lastDeletedId;
   double? lastPaidAmount;
   final List<Purchase> _serverRows = [];
 
@@ -102,7 +108,11 @@ class _SpyPurchaseRepository extends PurchaseRepository {
   @override
   Future<void> deletePurchase(String id) async {
     deleteCalls++;
-    _serverRows.removeWhere((p) => p.id == id);
+    lastDeletedId = id;
+    if (deleteError != null) {
+      throw deleteError!;
+    }
+    _serverRows.removeWhere((p) => p.id == id || p.purchaseNo == id);
   }
 }
 
@@ -658,4 +668,224 @@ void main() {
     expect(filtered.length, 1);
     expect(filtered.first.id, 'chem-cn');
   });
+
+  testWidgets('Plants Subcategory bar does NOT duplicate Plant Origin chips',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    const plantsCat = CategoryItem(
+      id: 'cat-plants',
+      name: 'အပင်များ',
+      englishName: 'Plants',
+      emoji: '🌱',
+      standardCategory: ProductCategory.plants,
+      subcategories: ['နှစ်ရှည်အလှပင်', 'ကြာပင်', 'ယိုးဒယား Import'],
+    );
+    final subFilters = CategoryFilterBar.buildSubFiltersForCategory(
+      plantsCat,
+      ProductCategory.plants,
+      const ['ယိုးဒယား Import', 'တရုတ် Import', 'ပြည်တွင်း'],
+    );
+    expect(subFilters, ['All', 'နှစ်ရှည်အလှပင်', 'ကြာပင်']);
+
+    final container = ProviderContainer(
+      overrides: [
+        categoryNotifierProvider.overrideWith(
+          () => _PlantsStubCategoryNotifier(const [plantsCat]),
+        ),
+        plantOriginProvider.overrideWith(() => _StubPlantOriginNotifier()),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(body: CategoryFilterBar()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('အပင်များ (Plants)'));
+    await tester.pumpAndSettle();
+
+    // Plant Origin chips appear exactly ONCE (in Origin bar only, never duplicated in Subcategory row)
+    expect(find.text('🇹🇭 ယိုးဒယား Import'), findsOneWidget);
+    expect(find.text('🇨🇳 တရုတ် Import'), findsOneWidget);
+    expect(find.text('🌸 နှစ်ရှည်အလှပင်'), findsOneWidget);
+    expect(find.text('ကြာပင်'), findsOneWidget);
+  });
+
+  test('deletePurchase surfaces ApiException error message and clears on retry',
+      () async {
+    const dupId = '11111111-1111-1111-1111-111111111111';
+    final purchase = Purchase(
+      id: dupId,
+      purchaseNo: 'PO-20261129-0001',
+      branchId: 'pyinoolwin',
+      vendorId: 'v-1',
+      vendorName: 'ကိုသက်ဦး',
+      purchaseDate: DateTime(2026, 11, 29),
+      items: const [
+        PurchaseItem(
+          productId: 'prod-1',
+          productName: 'Pot A',
+          quantity: 1,
+          unitCost: 509000,
+        ),
+      ],
+      discount: 0,
+      paidAmount: 0,
+      paymentStatus: PurchasePaymentStatus.unpaid,
+      createdAt: DateTime(2026, 11, 29),
+    );
+
+    final spyRepo = _SpyPurchaseRepository(
+      initialList: [purchase],
+      deleteError: const ApiException(
+        message: 'Server failed to delete purchase',
+        statusCode: 500,
+      ),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        purchaseRepositoryProvider.overrideWithValue(spyRepo),
+        inventoryProvider.overrideWith(() => _StubInventoryNotifier()),
+        catalogProvider.overrideWith(() => _StubCatalogNotifier(const [])),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(purchaseProvider.notifier).loadPurchases();
+    expect(container.read(purchaseProvider).purchases.length, 1);
+
+    final firstAttempt = await container
+        .read(purchaseProvider.notifier)
+        .deletePurchase(dupId, purchaseNo: 'PO-20261129-0001');
+    expect(firstAttempt, isFalse);
+    expect(
+      container.read(purchaseProvider).lastError,
+      'Server failed to delete purchase',
+    );
+    expect(container.read(purchaseProvider).purchases.length, 1);
+
+    // Clear simulated failure and retry delete
+    spyRepo.deleteError = null;
+    final secondAttempt = await container
+        .read(purchaseProvider.notifier)
+        .deletePurchase(dupId, purchaseNo: 'PO-20261129-0001');
+    expect(secondAttempt, isTrue);
+    expect(container.read(purchaseProvider).lastError, isNull);
+    expect(container.read(purchaseProvider).purchases, isEmpty);
+  });
+
+  testWidgets(
+      '35-item PurchaseDetailDialog scrolls without overflow and deletes purchase cleanly',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final items35 = List.generate(
+      35,
+      (i) => PurchaseItem(
+        productId: 'prod-$i',
+        productName: 'Nursery Item #${i + 1}',
+        quantity: 1,
+        unitCost: i == 0 ? 169000 : 10000,
+      ),
+    );
+    const dupId = '22222222-2222-2222-2222-222222222222';
+    final purchase35 = Purchase(
+      id: dupId,
+      purchaseNo: 'PO-20261129-0001',
+      branchId: 'pyinoolwin',
+      vendorId: 'v-1',
+      vendorName: 'ကိုသက်ဦး',
+      purchaseDate: DateTime(2026, 11, 29),
+      items: items35,
+      discount: 0,
+      paidAmount: 0,
+      paymentStatus: PurchasePaymentStatus.unpaid,
+      createdAt: DateTime(2026, 11, 29),
+    );
+
+    final spyRepo = _SpyPurchaseRepository(initialList: [purchase35]);
+    final container = ProviderContainer(
+      overrides: [
+        purchaseRepositoryProvider.overrideWithValue(spyRepo),
+        inventoryProvider.overrideWith(() => _StubInventoryNotifier()),
+        catalogProvider.overrideWith(() => _StubCatalogNotifier(const [])),
+        authProvider.overrideWith((ref) => _StubAuthNotifier(ref)),
+        permissionGroupProvider.overrideWith(_StubPermissionGroupNotifier.new),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(purchaseProvider.notifier).loadPurchases();
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: ElevatedButton(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => PurchaseDetailDialog(
+                      purchaseId: dupId,
+                      initialPurchase: purchase35,
+                    ),
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    // No RenderFlex overflow should occur on 1280x800 tablet screen
+    expect(tester.takeException(), isNull);
+    expect(find.text('PO-20261129-0001'), findsOneWidget);
+    expect(find.text('ဘောင်ချာ ဖျက်မည် (Delete)'), findsOneWidget);
+
+    await tester.tap(find.text('ဘောင်ချာ ဖျက်မည် (Delete)'));
+    await tester.pumpAndSettle();
+
+    // Confirmation dialog opens
+    expect(find.text('အဝယ်ဘောင်ချာ ဖျက်မည်လား?'), findsOneWidget);
+    await tester.tap(find.text('ဖျက်မည် (Delete)'));
+    await tester.pumpAndSettle();
+
+    expect(spyRepo.deleteCalls, 1);
+    expect(spyRepo.lastDeletedId, 'PO-20261129-0001');
+    expect(container.read(purchaseProvider).purchases, isEmpty);
+  });
+}
+
+class _PlantsStubCategoryNotifier extends CategoryNotifier {
+  _PlantsStubCategoryNotifier(this._cats);
+  final List<CategoryItem> _cats;
+  @override
+  List<CategoryItem> build() => _cats;
+}
+
+class _StubPermissionGroupNotifier extends PermissionGroupNotifier {
+  @override
+  List<PermissionGroup> build() => const [];
 }

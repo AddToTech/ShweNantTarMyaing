@@ -15,6 +15,7 @@ import '../../purchases/view_models/purchase_notifier.dart';
 import '../../purchases/view_models/vendor_notifier.dart';
 import '../../settings/view_models/category_notifier.dart';
 import '../../settings/view_models/permission_group_notifier.dart';
+import '../../settings/view_models/plant_origin_notifier.dart';
 import '../../wastage/view_models/wastage_notifier.dart';
 
 final kInitialUsers = <AppUser>[];
@@ -83,6 +84,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       _ref.read(branchesProvider.notifier).loadBranches();
       _ref.read(categoryNotifierProvider.notifier).loadCategories();
+      _ref.read(plantOriginProvider.notifier).loadOrigins();
       _ref.read(permissionGroupProvider.notifier).loadGroups();
     } catch (_) {}
 
@@ -103,6 +105,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       _ref.read(catalogProvider.notifier).loadProducts();
       _ref.read(inventoryProvider.notifier).loadAllBranchStocks();
       _ref.read(categoryNotifierProvider.notifier).loadCategories();
+      _ref.read(plantOriginProvider.notifier).loadOrigins();
       _ref.read(permissionGroupProvider.notifier).loadGroups();
       _ref.read(vendorProvider.notifier).loadVendors();
       _ref.read(purchaseProvider.notifier).loadPurchases();

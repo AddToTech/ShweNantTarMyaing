@@ -1372,8 +1372,6 @@ class _PurchaseHistoryTab extends ConsumerStatefulWidget {
 class _PurchaseHistoryTabState extends ConsumerState<_PurchaseHistoryTab> {
   String _search = '';
   String _branchFilter = 'all';
-  PurchasePaymentStatus? _statusFilter;
-
   @override
   void initState() {
     super.initState();
@@ -1393,9 +1391,6 @@ class _PurchaseHistoryTabState extends ConsumerState<_PurchaseHistoryTab> {
 
     final filtered = purchases.where((p) {
       if (_branchFilter != 'all' && p.branchId != _branchFilter) return false;
-      if (_statusFilter != null && p.paymentStatus != _statusFilter) {
-        return false;
-      }
       if (_search.isNotEmpty) {
         final q = _search.toLowerCase();
         return p.purchaseNo.toLowerCase().contains(q) ||
@@ -1447,21 +1442,6 @@ class _PurchaseHistoryTabState extends ConsumerState<_PurchaseHistoryTab> {
                 onChanged: (v) => setState(() => _branchFilter = v!),
                 style: TextStyle(fontSize: 13, color: AppColors.textPrimary),
               ),
-              const SizedBox(width: 12),
-              // Status filter
-              DropdownButton<PurchasePaymentStatus?>(
-                value: _statusFilter,
-                underline: const SizedBox(),
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('ငွေပေးချေမှု — အားလုံး')),
-                  ...PurchasePaymentStatus.values.map((s) => DropdownMenuItem(
-                        value: s,
-                        child: Text(s.burmeseLabel),
-                      )),
-                ],
-                onChanged: (v) => setState(() => _statusFilter = v),
-                style: TextStyle(fontSize: 13, color: AppColors.textPrimary),
-              ),
               const Spacer(),
               Text(
                 '${filtered.length} ဘောင်ချာ',
@@ -1485,6 +1465,7 @@ class _PurchaseHistoryTabState extends ConsumerState<_PurchaseHistoryTab> {
               SizedBox(width: 130, child: Text('ပေးရမည် (Total)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600), textAlign: TextAlign.right)),
               SizedBox(width: 130, child: Text('ကျန် (Balance)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600), textAlign: TextAlign.right)),
               SizedBox(width: 120, child: Text('ငွေပေးချေ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
+              SizedBox(width: 44),
             ],
           ),
         ),
@@ -1548,12 +1529,16 @@ class _PurchaseHistoryTabState extends ConsumerState<_PurchaseHistoryTab> {
 }
 
 // ── History row ────────────────────────────────────────────────
-class _PurchaseHistoryRow extends StatelessWidget {
+class _PurchaseHistoryRow extends ConsumerWidget {
   const _PurchaseHistoryRow({required this.purchase});
   final Purchase purchase;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authState = ref.watch(authProvider);
+    final permissionGroups = ref.watch(permissionGroupProvider);
+    final canDelete = authState.currentUser?.canDeleteData(permissionGroups) ?? false;
+
     final statusColor = switch (purchase.paymentStatus) {
       PurchasePaymentStatus.paid    => AppColors.success,
       PurchasePaymentStatus.unpaid  => AppColors.error,
@@ -1636,8 +1621,87 @@ class _PurchaseHistoryRow extends StatelessWidget {
                 ),
               ),
             ),
+            SizedBox(
+              width: 44,
+              child: canDelete
+                  ? IconButton(
+                      tooltip: 'အဝယ်စာရင်း ဖျက်မည် (Delete)',
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        color: AppColors.error,
+                        size: 20,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () => _confirmAndDeletePurchase(
+                        context,
+                        ref,
+                        purchase,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+Future<void> _confirmAndDeletePurchase(
+  BuildContext context,
+  WidgetRef ref,
+  Purchase purchase, {
+  bool closeParentDialog = false,
+}) async {
+  final confirm = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      backgroundColor: AppColors.surface,
+      title: const Text('အဝယ်ဘောင်ချာ ဖျက်မည်လား?'),
+      content: Text(
+        '${purchase.purchaseNo} (${_mmk.format(purchase.totalAmount)} Ks) ကို ဖျက်လိုက်ပါက Report စာရင်းနှင့် ဆိုင်ခွဲလက်ကျန် stock များကိုပါ ပြန်လည်နှုတ်ယူပါမည်။',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(c).pop(false),
+          child: const Text('မဖျက်ပါ'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+          onPressed: () => Navigator.of(c).pop(true),
+          child: const Text('ဖျက်မည် (Delete)'),
+        ),
+      ],
+    ),
+  );
+  if (confirm != true || !context.mounted) return;
+
+  final deleted = await ref.read(purchaseProvider.notifier).deletePurchase(
+        purchase.id,
+        purchaseNo: purchase.purchaseNo,
+      );
+  if (!context.mounted) return;
+  final messenger = ScaffoldMessenger.of(context);
+  if (deleted) {
+    if (closeParentDialog) {
+      Navigator.of(context).pop();
+    }
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('🗑️ ${purchase.purchaseNo} ကို ဖျက်ပြီးပါပြီ'),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  } else {
+    final err = ref.read(purchaseProvider).lastError;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          '⚠️ ဘောင်ချာ ဖျက်သိမ်းမှု မအောင်မြင်ပါ'
+          '${err != null && err.trim().isNotEmpty ? ': $err' : ''}',
+        ),
+        backgroundColor: AppColors.error,
       ),
     );
   }
@@ -1672,8 +1736,11 @@ class PurchaseDetailDialog extends ConsumerWidget {
     return Dialog(
       backgroundColor: AppColors.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      child: SizedBox(
-        width: 640,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 660,
+          maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1715,56 +1782,17 @@ class PurchaseDetailDialog extends ConsumerWidget {
                             fontWeight: FontWeight.w700)),
                   ),
                   const SizedBox(width: 4),
-                  if (canDelete) ...[
+                  if (canDelete)
                     IconButton(
                       tooltip: 'အဝယ်စာရင်း ဖျက်မည် (Delete)',
                       icon: const Icon(Icons.delete_outline_rounded, color: AppColors.error),
-                      onPressed: () async {
-                        final confirm = await showDialog<bool>(
-                          context: context,
-                          builder: (c) => AlertDialog(
-                            backgroundColor: AppColors.surface,
-                            title: const Text('အဝယ်ဘောင်ချာ ဖျက်မည်လား?'),
-                            content: Text(
-                              '${purchase.purchaseNo} (${_mmk.format(purchase.totalAmount)} Ks) ကို ဖျက်လိုက်ပါက Report စာရင်းနှင့် ဆိုင်ခွဲလက်ကျန် stock များကိုပါ ပြန်လည်နှုတ်ယူပါမည်။',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.of(c).pop(false),
-                                child: const Text('မဖျက်ပါ'),
-                              ),
-                              FilledButton(
-                                style: FilledButton.styleFrom(backgroundColor: AppColors.error),
-                                onPressed: () => Navigator.of(c).pop(true),
-                                child: const Text('ဖျက်မည် (Delete)'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (confirm != true || !context.mounted) return;
-                        final deleted = await ref
-                            .read(purchaseProvider.notifier)
-                            .deletePurchase(purchase.id);
-                        if (!context.mounted) return;
-                        if (deleted) {
-                          Navigator.of(context).pop();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('🗑️ ${purchase.purchaseNo} ကို ဖျက်ပြီးပါပြီ'),
-                              backgroundColor: AppColors.success,
-                            ),
-                          );
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('⚠️ ဘောင်ချာ ဖျက်သိမ်းမှု မအောင်မြင်ပါ'),
-                              backgroundColor: AppColors.error,
-                            ),
-                          );
-                        }
-                      },
+                      onPressed: () => _confirmAndDeletePurchase(
+                        context,
+                        ref,
+                        purchase,
+                        closeParentDialog: true,
+                      ),
                     ),
-                  ],
                   IconButton(
                     icon: const Icon(Icons.close_rounded),
                     onPressed: () => Navigator.of(context).pop(),
@@ -1773,96 +1801,114 @@ class PurchaseDetailDialog extends ConsumerWidget {
               ),
             ),
 
-            // Info grid
-            Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      _InfoCell('ကုန်သည်', purchase.vendorName ?? '—'),
-                      _InfoCell('ဆိုင်ခွဲ', purchase.branchLabel),
-                      _InfoCell('ရက်စွဲ', _dateFmt.format(purchase.purchaseDate)),
-                      _InfoCell('မှတ်ချက်', purchase.notes ?? '—'),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Items table
-                  const Row(
-                    children: [
-                      Expanded(child: Text('ပစ္စည်း', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
-                      SizedBox(width: 115, child: Text('အရေ / Kg', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
-                      SizedBox(width: 120, child: Text('နှုန်းထား Ks', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
-                      SizedBox(width: 120, child: Text('စုစုပေါင်း Ks', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
-                    ],
-                  ),
-                  const Divider(),
-                  ...purchase.items.map((item) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
+            // Scrollable Info grid + Items table + Totals
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
                       children: [
-                        Expanded(child: Text(item.productName, style: const TextStyle(fontSize: 13))),
-                        SizedBox(
-                          width: 115,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                item.isKgItem
-                                    ? '${MockProduct.formatQty(item.quantity)} Kg'
-                                    : _qty.format(item.quantity),
-                                textAlign: TextAlign.right,
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                              ),
-                              if (item.isKgItem && (item.approximateQty ?? 0) > 0)
-                                Text(
-                                  'ခန့်မှန်း ~${item.approximateQty} ခု',
-                                  textAlign: TextAlign.right,
-                                  style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
-                                ),
-                            ],
-                          ),
-                        ),
-                        SizedBox(
-                          width: 120,
-                          child: Text(
-                            '${_mmk.format(item.unitCost)}${item.isKgItem ? '/Kg' : ''}',
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 120,
-                          child: Text(
-                            _mmk.format(item.totalCost),
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                          ),
-                        ),
+                        _InfoCell('ကုန်သည်', purchase.vendorName ?? '—'),
+                        _InfoCell('ဆိုင်ခွဲ', purchase.branchLabel),
+                        _InfoCell('ရက်စွဲ', _dateFmt.format(purchase.purchaseDate)),
+                        _InfoCell('မှတ်ချက်', purchase.notes ?? '—'),
                       ],
                     ),
-                  )),
-                  const Divider(),
+                    const SizedBox(height: 16),
 
-                  // Totals
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 14,
-                    runSpacing: 8,
-                    children: [
-                      _SummaryLine('Subtotal', purchase.subtotal),
-                      _SummaryLine('Discount', purchase.discount, color: AppColors.warning),
-                      _SummaryLine('Total', purchase.totalAmount, color: AppColors.primary, large: true),
-                      _SummaryLine('Paid', purchase.paidAmount, color: AppColors.success),
-                      _SummaryLine('Balance Due', purchase.balanceDue,
-                          color: purchase.balanceDue > 0 ? AppColors.error : AppColors.textSecondary),
-                    ],
-                  ),
+                    // Items table
+                    const Row(
+                      children: [
+                        Expanded(child: Text('ပစ္စည်း', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
+                        SizedBox(width: 115, child: Text('အရေ / Kg', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
+                        SizedBox(width: 120, child: Text('နှုန်းထား Ks', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
+                        SizedBox(width: 120, child: Text('စုစုပေါင်း Ks', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
+                      ],
+                    ),
+                    const Divider(),
+                    ...purchase.items.map((item) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(item.productName, style: const TextStyle(fontSize: 13))),
+                          SizedBox(
+                            width: 115,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  item.isKgItem
+                                      ? '${MockProduct.formatQty(item.quantity)} Kg'
+                                      : _qty.format(item.quantity),
+                                  textAlign: TextAlign.right,
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                ),
+                                if (item.isKgItem && (item.approximateQty ?? 0) > 0)
+                                  Text(
+                                    'ခန့်မှန်း ~${item.approximateQty} ခု',
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          SizedBox(
+                            width: 120,
+                            child: Text(
+                              '${_mmk.format(item.unitCost)}${item.isKgItem ? '/Kg' : ''}',
+                              textAlign: TextAlign.right,
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 120,
+                            child: Text(
+                              _mmk.format(item.totalCost),
+                              textAlign: TextAlign.right,
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )),
+                    const Divider(),
 
-                  // Settle Debt Action Card
-                  const SizedBox(height: 16),
+                    // Totals
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 14,
+                        runSpacing: 8,
+                        children: [
+                          _SummaryLine('Subtotal', purchase.subtotal),
+                          _SummaryLine('Discount', purchase.discount, color: AppColors.warning),
+                          _SummaryLine('Total', purchase.totalAmount, color: AppColors.primary, large: true),
+                          _SummaryLine('Paid', purchase.paidAmount, color: AppColors.success),
+                          _SummaryLine('Balance Due', purchase.balanceDue,
+                              color: purchase.balanceDue > 0 ? AppColors.error : AppColors.textSecondary),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Pinned footer: Payment banner + Clear actions
+            Container(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                border: Border(top: BorderSide(color: AppColors.border)),
+                borderRadius: const BorderRadius.vertical(bottom: Radius.circular(18)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   if (purchase.balanceDue > 0)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -1949,6 +1995,32 @@ class PurchaseDetailDialog extends ConsumerWidget {
                         ],
                       ),
                     ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      if (canDelete)
+                        OutlinedButton.icon(
+                          onPressed: () => _confirmAndDeletePurchase(
+                            context,
+                            ref,
+                            purchase,
+                            closeParentDialog: true,
+                          ),
+                          icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                          label: const Text('ဘောင်ချာ ဖျက်မည် (Delete)'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.error,
+                            side: BorderSide(color: AppColors.error.withValues(alpha: 0.6)),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          ),
+                        ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('ပိတ်မည်'),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),

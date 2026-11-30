@@ -26,11 +26,6 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
   String _digitalProvider = 'KPay';
   final _refCtrl = TextEditingController();
 
-  // Credit controllers
-  final _customerNameCtrl = TextEditingController();
-  final _customerPhoneCtrl = TextEditingController();
-  final _creditNotesCtrl = TextEditingController();
-
   @override
   void initState() {
     super.initState();
@@ -43,9 +38,6 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
   void dispose() {
     _receivedCtrl.dispose();
     _refCtrl.dispose();
-    _customerNameCtrl.dispose();
-    _customerPhoneCtrl.dispose();
-    _creditNotesCtrl.dispose();
     super.dispose();
   }
 
@@ -70,8 +62,6 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
     double tendered = 0.0;
     double change = 0.0;
     String? refId;
-    String? custName;
-    String? custPhone;
     String? notes;
 
     if (_selectedMethod == PaymentMethodType.cash) {
@@ -86,20 +76,6 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
         return;
       }
       change = (tendered - total).clamp(0.0, double.infinity);
-    } else if (_selectedMethod == PaymentMethodType.credit) {
-      custName = _customerNameCtrl.text.trim();
-      custPhone = _customerPhoneCtrl.text.trim();
-      notes = _creditNotesCtrl.text.trim();
-
-      if (custName.isEmpty || custPhone.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('အကြွေးစနစ်အတွက် ဝယ်သူအမည်နှင့် ဖုန်းနံပါတ် ဖြည့်ရန် လိုအပ်ပါသည်!'),
-            backgroundColor: AppColors.error,
-          ),
-        );
-        return;
-      }
     } else {
       refId = _refCtrl.text.trim();
       notes = 'Provider: $_digitalProvider';
@@ -113,8 +89,6 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
           tenderedAmount: tendered,
           changeAmount: change,
           referenceId: refId,
-          customerName: custName,
-          customerPhone: custPhone,
           notes: notes,
         );
 
@@ -274,12 +248,6 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
                     method: PaymentMethodType.kpay,
                     icon: Icons.phone_android_rounded,
                     label: 'KPay / Wave',
-                  ),
-                  const SizedBox(width: 10),
-                  _methodTab(
-                    method: PaymentMethodType.credit,
-                    icon: Icons.receipt_long_rounded,
-                    label: 'Credit (အကြွေး)',
                   ),
                 ],
               ),
@@ -442,7 +410,7 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
                     ],
                   ),
                 ),
-              ] else if (_selectedMethod == PaymentMethodType.kpay) ...[
+              ] else ...[
                 // Digital Sub-provider selector
                 Row(
                   children: ['KPay', 'WavePay', 'Mobile Banking'].map((prov) {
@@ -487,92 +455,6 @@ class _PaymentDialogState extends ConsumerState<PaymentDialog> {
                     fillColor: AppColors.surfaceVariant,
                     prefixIcon: Icon(Icons.qr_code_rounded,
                         color: AppColors.textMuted),
-                    contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 12),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: AppColors.border),
-                    ),
-                  ),
-                ),
-              ] else ...[
-                // Credit (အကြွေး) form
-                Text(
-                  'Customer Name (ဝယ်ယူသူအမည်) *',
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _customerNameCtrl,
-                  style: TextStyle(
-                      color: AppColors.textPrimary, fontSize: 14),
-                  decoration: InputDecoration(
-                    hintText: 'e.g., U Kyaw Win',
-                    filled: true,
-                    fillColor: AppColors.surfaceVariant,
-                    prefixIcon: Icon(Icons.person_rounded,
-                        color: AppColors.textMuted),
-                    contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 12),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: AppColors.border),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                Text(
-                  'Customer Phone (ဖုန်းနံပါတ်) *',
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _customerPhoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  style: TextStyle(
-                      color: AppColors.textPrimary, fontSize: 14),
-                  decoration: InputDecoration(
-                    hintText: '09xxxxxxxxx',
-                    filled: true,
-                    fillColor: AppColors.surfaceVariant,
-                    prefixIcon: Icon(Icons.phone_rounded,
-                        color: AppColors.textMuted),
-                    contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 12),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: AppColors.border),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                Text(
-                  'ငွေချေမှု မှတ်ချက် / သတ်မှတ်ချက်',
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _creditNotesCtrl,
-                  style: TextStyle(
-                      color: AppColors.textPrimary, fontSize: 13),
-                  decoration: InputDecoration(
-                    hintText: 'ဥပမာ - ၇ ရက်အတွင်း ပေးချေမည်',
-                    filled: true,
-                    fillColor: AppColors.surfaceVariant,
                     contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 12),
                     border: OutlineInputBorder(

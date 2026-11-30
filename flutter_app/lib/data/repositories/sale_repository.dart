@@ -47,7 +47,7 @@ class SaleRepository {
     };
   }
 
-  SaleTransaction _saleFromMap(Map<String, dynamic> map) {
+  static SaleTransaction saleFromMap(Map<String, dynamic> map) {
     final itemsList = (map['items'] as List? ?? []).map((it) {
       final itemMap = it as Map<String, dynamic>;
       final rawProdId = itemMap['product_id'] ?? itemMap['productId'];
@@ -150,7 +150,7 @@ class SaleRepository {
       'changeAmount': changeAmount,
       'notes': notes,
       'isOfflineCreated': false,
-      'clientCreatedAt': now.toIso8601String(),
+      'clientCreatedAt': now.toUtc().toIso8601String(),
       'items': items.map((i) => {
         'productId': i.productId,
         'productName': i.productName,
@@ -170,7 +170,7 @@ class SaleRepository {
         suppressErrorToast: true,
       );
       if (res is Map<String, dynamic>) {
-        final serverSale = _saleFromMap(res);
+        final serverSale = saleFromMap(res);
         return serverSale;
       }
     } catch (e) {
@@ -274,8 +274,8 @@ class SaleRepository {
     try {
       final queryParams = <String, dynamic>{
         if (branchId != null && branchId.isNotEmpty) 'branchId': branchId,
-        if (startDate != null) 'startDate': startDate.toIso8601String(),
-        if (endDate != null) 'endDate': endDate.toIso8601String(),
+        if (startDate != null) 'startDate': startDate.toUtc().toIso8601String(),
+        if (endDate != null) 'endDate': endDate.toUtc().toIso8601String(),
         if (search != null && search.isNotEmpty) 'search': search,
         'limit': limit,
       };
@@ -286,7 +286,7 @@ class SaleRepository {
         suppressErrorToast: true,
       );
       if (data is List) {
-        list.addAll(data.map((json) => _saleFromMap(json as Map<String, dynamic>)));
+        list.addAll(data.map((json) => saleFromMap(json as Map<String, dynamic>)));
       }
     } catch (_) {}
 
@@ -295,7 +295,7 @@ class SaleRepository {
       for (final p in pending) {
         try {
           final map = jsonDecode(p.payloadJson) as Map<String, dynamic>;
-          list.add(_saleFromMap(map));
+          list.add(saleFromMap(map));
         } catch (_) {}
       }
     } catch (_) {}

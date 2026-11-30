@@ -22,8 +22,8 @@ class ReportRepository {
     try {
       final queryParams = <String, dynamic>{
         if (branchId != null && branchId.isNotEmpty) 'branchId': branchId,
-        if (startDate != null) 'startDate': startDate.toIso8601String(),
-        if (endDate != null) 'endDate': endDate.toIso8601String(),
+        if (startDate != null) 'startDate': startDate.toUtc().toIso8601String(),
+        if (endDate != null) 'endDate': endDate.toUtc().toIso8601String(),
       };
       final data = await _apiClient.get('/reports/sales-summary', queryParams: queryParams);
       if (data is Map<String, dynamic>) {
@@ -66,8 +66,8 @@ class ReportRepository {
       final queryParams = <String, dynamic>{
         if (branchId != null && branchId.isNotEmpty) 'branchId': branchId,
         if (period != null && period.isNotEmpty) 'period': period,
-        if (startDate != null) 'startDate': startDate.toIso8601String(),
-        if (endDate != null) 'endDate': endDate.toIso8601String(),
+        if (startDate != null) 'startDate': startDate.toUtc().toIso8601String(),
+        if (endDate != null) 'endDate': endDate.toUtc().toIso8601String(),
       };
       final data = await _apiClient.get('/reports/expenses', queryParams: queryParams);
       if (data is Map<String, dynamic>) {

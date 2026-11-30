@@ -76,18 +76,7 @@ class ApiClient {
     return headers;
   }
 
-  Uri? _getFallbackUri(Uri original) {
-    if (original.host == 'sntm.addtotechmm.com') {
-      return original.replace(scheme: 'http', host: '206.189.43.23', port: 80);
-    } else if (original.host == '206.189.43.23') {
-      return original.replace(scheme: 'https', host: 'sntm.addtotechmm.com', port: 443);
-    } else if (original.host == '10.0.2.2') {
-      return original.replace(host: 'localhost');
-    } else if (original.host == 'localhost' || original.host == '127.0.0.1') {
-      return original.replace(host: '10.0.2.2');
-    }
-    return null;
-  }
+  Uri? _getFallbackUri(Uri original) => AppConstants.getFallbackUri(original);
 
   String _formatNetworkErrorMessage(dynamic error, Uri uri, [Uri? fallbackUri]) {
     final errStr = error.toString().toLowerCase();
@@ -163,11 +152,11 @@ class ApiClient {
           try {
             response = await _dispatchHttp(method, fallbackUri, reqHeaders, processedBody);
             _ref?.read(isOnlineProvider.notifier).state = true;
-            // Succeeded with fallback, remember this base URL
-            final cleanEndpoint = endpoint.startsWith('/') ? endpoint : '/$endpoint';
-            final newBase = fallbackUri.toString().replaceAll(cleanEndpoint, '');
-            AppConstants.setResolvedApiBaseUrl(newBase);
-            debugPrint('[ApiClient] ✅ Fallback host succeeded! Saved base URL: $newBase');
+            if (response.statusCode >= 200 && response.statusCode < 400) {
+              // Succeeded with fallback, remember clean origin without leaking endpoint or query params
+              AppConstants.setResolvedBaseUrlFromFallback(fallbackUri);
+              debugPrint('[ApiClient] ✅ Fallback host succeeded! Saved base URL: ${AppConstants.apiBaseUrl}');
+            }
           } catch (retryErr, retrySt) {
             _ref?.read(isOnlineProvider.notifier).state = false;
             HttpLogger.logError(method: method, uri: fallbackUri, error: retryErr, duration: retrySw.elapsed, stackTrace: retrySt);

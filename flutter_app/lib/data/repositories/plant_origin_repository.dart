@@ -21,19 +21,35 @@ class PlantOriginRepository {
     PlantOrigin(id: 'b060d1fe-8559-4f41-861d-492d2bbd35c7', name: 'ပြည်တွင်း', code: 'local', sortOrder: 3, isActive: true),
   ];
 
-  /// List all plant origins from backend
-  Future<List<PlantOrigin>> getOrigins({String? search, bool? isActive}) async {
+  /// Fetch plant origins from backend; returns null on network/API failure
+  /// so callers do not overwrite cached or newly added origins with defaults.
+  Future<List<PlantOrigin>?> fetchRemoteOrigins({
+    String? search,
+    bool? isActive,
+  }) async {
     try {
       final queryParams = <String, dynamic>{
         if (search != null && search.isNotEmpty) 'search': search,
         if (isActive != null) 'isActive': isActive,
       };
-      final data = await _apiClient.get('/plant-origins', queryParams: queryParams);
+      final data = await _apiClient.get(
+        '/plant-origins',
+        queryParams: queryParams,
+        suppressErrorToast: true,
+      );
       if (data is List) {
-        return data.map((json) => PlantOrigin.fromJson(json as Map<String, dynamic>)).toList();
+        return data
+            .map((json) => PlantOrigin.fromJson(json as Map<String, dynamic>))
+            .toList();
       }
     } catch (_) {}
-    return kDefaultOrigins;
+    return null;
+  }
+
+  /// List all plant origins from backend, falling back to [kDefaultOrigins].
+  Future<List<PlantOrigin>> getOrigins({String? search, bool? isActive}) async {
+    return (await fetchRemoteOrigins(search: search, isActive: isActive)) ??
+        kDefaultOrigins;
   }
 
   /// Create a new plant origin

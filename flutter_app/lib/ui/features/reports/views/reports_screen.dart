@@ -3,9 +3,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../widgets/overview_tab_view.dart';
 import '../widgets/sales_transactions_tab_view.dart';
 import '../widgets/purchases_tab_view.dart';
-import '../widgets/product_sales_tab_view.dart';
-import '../widgets/stock_valuation_tab_view.dart';
-import '../widgets/credit_ledger_tab_view.dart';
+import '../widgets/stock_balance_tab_view.dart';
 
 class ReportsScreen extends StatelessWidget {
   const ReportsScreen({super.key});
@@ -13,7 +11,7 @@ class ReportsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 6,
+      length: 4,
       child: Scaffold(
         backgroundColor: AppColors.background,
         body: Column(
@@ -56,7 +54,7 @@ class ReportsScreen extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            'အရောင်း၊ အဝယ်၊ ကုန်ပစ္စည်းစွမ်းဆောင်ရည်၊ အရင်းတန်ဖိုးနှင့် အကြွေးစာရင်း အစီရင်ခံစာများ',
+                            'အရောင်း၊ အဝယ်နှင့် ပစ္စည်းလက်ကျန်စာရင်း အစီရင်ခံစာများ',
                             style: TextStyle(
                               color: AppColors.textSecondary,
                               fontSize: 11.5,
@@ -102,15 +100,7 @@ class ReportsScreen extends StatelessWidget {
                       ),
                       Tab(
                         icon: Icon(Icons.inventory_2_outlined, size: 18),
-                        text: 'Product-wise (ပစ္စည်းအလိုက်)',
-                      ),
-                      Tab(
-                        icon: Icon(Icons.account_balance_wallet_outlined, size: 18),
-                        text: 'Valuation (ကုန်ပစ္စည်းတန်ဖိုး)',
-                      ),
-                      Tab(
-                        icon: Icon(Icons.credit_card_outlined, size: 18),
-                        text: 'Credit Ledger (အကြွေးစာရင်း)',
+                        text: 'Stock Balance (ပစ္စည်းလက်ကျန်စာရင်း)',
                       ),
                     ],
                   ),
@@ -126,9 +116,7 @@ class ReportsScreen extends StatelessWidget {
                   OverviewTabView(),
                   SalesTransactionsTabView(),
                   PurchasesTabView(),
-                  ProductSalesTabView(),
-                  StockValuationTabView(),
-                  CreditLedgerTabView(),
+                  StockBalanceTabView(),
                 ],
               ),
             ),

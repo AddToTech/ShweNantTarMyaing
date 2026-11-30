@@ -37,19 +37,14 @@ class CategoryFilterBar extends ConsumerWidget {
     ProductCategory effectiveCategory,
     List<String> originNames,
   ) {
-    final dynamicSubList = catItem != null
-        ? ['All', ...catItem.subcategories]
-        : const <String>[];
-    final isPlantsCategory =
-        catItem?.standardCategory == ProductCategory.plants ||
-            (catItem == null && effectiveCategory == ProductCategory.plants);
-    return isPlantsCategory
-        ? [
-            ...dynamicSubList,
-            for (final oName in originNames)
-              if (!dynamicSubList.contains(oName)) oName,
-          ]
-        : dynamicSubList;
+    if (catItem == null) return const <String>[];
+    final normalizedOrigins =
+        originNames.map((o) => o.trim().toLowerCase()).toSet();
+    final filteredSubs = [
+      for (final sub in catItem.subcategories)
+        if (!normalizedOrigins.contains(sub.trim().toLowerCase())) sub,
+    ];
+    return ['All', ...filteredSubs];
   }
 
   static String _getSubFilterLabel(String sub) => switch (sub) {
