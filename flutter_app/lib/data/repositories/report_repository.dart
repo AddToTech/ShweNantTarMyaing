@@ -76,5 +76,27 @@ class ReportRepository {
     } catch (_) {}
     return {};
   }
+
+  /// Get historical stock balance as of end-of-day (YYYY-MM-DD)
+  Future<Map<String, dynamic>> getStockBalanceAsOf({
+    required String asOfDate,
+    String? branchId,
+  }) async {
+    try {
+      final queryParams = <String, dynamic>{
+        'asOfDate': asOfDate,
+        if (branchId != null && branchId.isNotEmpty && branchId != 'all')
+          'branchId': branchId,
+      };
+      final data = await _apiClient.get(
+        '/reports/stock-balance',
+        queryParams: queryParams,
+      );
+      if (data is Map<String, dynamic>) {
+        return data;
+      }
+    } catch (_) {}
+    return {};
+  }
 }
 

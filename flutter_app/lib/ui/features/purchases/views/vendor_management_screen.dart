@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/app_toast.dart';
 import '../view_models/vendor_notifier.dart';
 import '../view_models/purchase_notifier.dart';
 import '../../../shared/widgets/loading_view.dart';
@@ -208,7 +209,7 @@ class _VendorManagementScreenState
                       textAlign: TextAlign.center,
                       style: TextStyle(
                           fontSize: 12, fontWeight: FontWeight.w700))),
-              SizedBox(width: 100),
+              SizedBox(width: 120),
             ],
           ),
         ),
@@ -267,6 +268,7 @@ class _VendorManagementScreenState
                       onToggleActive: () => ref
                           .read(vendorProvider.notifier)
                           .toggleActive(filtered[i].id),
+                      onDelete: () => _confirmDeleteVendor(ctx, filtered[i]),
                     ),
                   ),
           ),
@@ -282,6 +284,42 @@ class _VendorManagementScreenState
       builder: (_) => _VendorDialog(vendor: vendor),
     );
   }
+
+  Future<void> _confirmDeleteVendor(BuildContext context, Vendor vendor) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('ကုန်သည် ဖျက်သိမ်းမည်လား?'),
+        content: Text(
+          '"${vendor.name}" ကို ကုန်သည်စာရင်းမှ ဖျက်သိမ်းမည်ဖြစ်ပါသည်။\n\n(ယခင် ဝယ်ယူထားသော ဘောင်ချာများနှင့် ပစ္စည်းစာရင်းများ ပျက်သွားမည်မဟုတ်ပါ။)',
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('မဖျက်တော့ပါ'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('ဖျက်သိမ်းမည်'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final ok = await ref.read(vendorProvider.notifier).deleteVendor(vendor.id);
+    if (!mounted) return;
+    if (ok) {
+      AppToast.showSuccess('"${vendor.name}" ကို ဖျက်သိမ်းပြီးပါပြီ');
+    } else {
+      AppToast.showError('ကုန်သည် ဖျက်သိမ်းမှု မအောင်မြင်ပါ');
+    }
+  }
 }
 
 // ── Vendor table row ──────────────────────────────────────────
@@ -290,10 +328,12 @@ class _VendorRow extends ConsumerWidget {
     required this.vendor,
     required this.onEdit,
     required this.onToggleActive,
+    required this.onDelete,
   });
   final Vendor vendor;
   final VoidCallback onEdit;
   final VoidCallback onToggleActive;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -425,7 +465,7 @@ class _VendorRow extends ConsumerWidget {
 
             // Actions
             SizedBox(
-              width: 100,
+              width: 120,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -433,8 +473,11 @@ class _VendorRow extends ConsumerWidget {
                     tooltip: 'ပြင်ဆင်မည်',
                     icon: const Icon(Icons.edit_outlined, size: 18),
                     color: AppColors.primary,
-                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                    padding: const EdgeInsets.all(6),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(36, 36),
+                      padding: const EdgeInsets.all(6),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: onEdit,
                   ),
                   IconButton(
@@ -448,9 +491,23 @@ class _VendorRow extends ConsumerWidget {
                     color: vendor.isActive
                         ? AppColors.success
                         : AppColors.textSecondary,
-                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                    padding: const EdgeInsets.all(6),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(36, 36),
+                      padding: const EdgeInsets.all(6),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: onToggleActive,
+                  ),
+                  IconButton(
+                    tooltip: 'ဖျက်သိမ်းမည်',
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    color: AppColors.error,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(36, 36),
+                      padding: const EdgeInsets.all(6),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: onDelete,
                   ),
                 ],
               ),

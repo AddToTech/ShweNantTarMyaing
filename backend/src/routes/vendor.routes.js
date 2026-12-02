@@ -186,5 +186,28 @@ router.patch('/vendors/:id/toggle', requireRole('owner', 'manager'), async (req,
   }
 });
 
+// DELETE /api/v1/vendors/:id — delete vendor (owner/manager)
+router.delete('/vendors/:id', requireRole('owner', 'manager'), async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const result = await query(
+      'DELETE FROM vendors WHERE id = $1 RETURNING id, name',
+      [id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Vendor not found' });
+    }
+
+    res.json({
+      success: true,
+      data: result.rows[0],
+      message: `Vendor '${result.rows[0].name}' deleted successfully`,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;
 

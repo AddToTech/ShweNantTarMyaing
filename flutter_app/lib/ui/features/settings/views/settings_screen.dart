@@ -1517,32 +1517,49 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         const SizedBox(height: 18),
 
         // 4. Shop & Multi-Branch Overview
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'SitePyoe Nursery & Garden Centers',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
+        Builder(
+          builder: (context) {
+            final branches = ref.watch(branchesProvider);
+            final branchList = branches.entries.toList();
+            return Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.border),
               ),
-              const SizedBox(height: 12),
-              Text('Branch 1: SitePyoe Branch A (Mingaladon Nursery & Greenhouse)',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-              const SizedBox(height: 4),
-              Text('Branch 2: SitePyoe Branch B (Hledan Garden Center)',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-            ],
-          ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'ရွှေနံ့သာမြိုင် — ဆိုင်ခွဲများ (Branches)',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (branchList.isEmpty)
+                    Text(
+                      'ဆိုင်ခွဲများ မရှိသေးပါ',
+                      style: TextStyle(
+                          color: AppColors.textSecondary, fontSize: 13),
+                    )
+                  else
+                    for (var i = 0; i < branchList.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 4),
+                      Text(
+                        'ဆိုင်ခွဲ ${i + 1}: ${branchList[i].value}',
+                        style: TextStyle(
+                            color: AppColors.textSecondary, fontSize: 13),
+                      ),
+                    ],
+                ],
+              ),
+            );
+          },
         ),
       ],
     );

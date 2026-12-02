@@ -272,11 +272,6 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
                                   textAlign: TextAlign.center,
                                   style: const TextStyle(fontWeight: FontWeight.bold),
                                 ),
-                                const Text(
-                                  'Tel: +95 9 123 456 789 / +95 9 987 654 321',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(fontSize: 9.5),
-                                ),
                                 const Text('========================================',
                                     maxLines: 1, overflow: TextOverflow.clip),
 

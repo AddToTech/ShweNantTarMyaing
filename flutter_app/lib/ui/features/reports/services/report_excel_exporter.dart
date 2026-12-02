@@ -377,9 +377,15 @@ class ReportExcelExporter {
             .where((e) => e.key == summary.selectedBranchId)
             .toList();
 
+    final balanceDateLabel = summary.asOfDate != null
+        ? '${DateFormat('yyyy-MM-dd').format(summary.asOfDate!)} (နေ့ကုန် 23:59 အထိ)'
+        : 'ယနေ့ (Live Stock)';
+
     sheet.appendRow([TextCellValue('ရွှေနံ့သာမြိုင် (SitePyoe) — ပစ္စည်းလက်ကျန်စာရင်း (Stock Balance)')]);
     sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0)).cellStyle = _titleStyle;
-    sheet.appendRow([TextCellValue('Exported At: ${dateTimeFmt.format(now)}')]);
+    sheet.appendRow([
+      TextCellValue('Balance Date: $balanceDateLabel  |  Exported At: ${dateTimeFmt.format(now)}'),
+    ]);
     sheet.appendRow([TextCellValue('')]);
 
     final headers = <CellValue>[
@@ -458,12 +464,15 @@ class ReportExcelExporter {
     }
     try {
       final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
-      final fileName = 'SitePyoe_Stock_Balance_Report_$stamp.xlsx';
+      final asOfPart = summary.asOfDate != null
+          ? 'AsOf_${DateFormat('yyyy-MM-dd').format(summary.asOfDate!)}_'
+          : '';
+      final fileName = 'SitePyoe_Stock_Balance_${asOfPart}report_$stamp.xlsx';
       final bytes = buildStockBalanceExcelBytes(summary: summary);
       await (sharer ?? _defaultShareBytes)(
         fileName,
         bytes,
-        'SitePyoe Stock Balance Report ($stamp)',
+        'SitePyoe Stock Balance Report (${summary.asOfDate != null ? DateFormat('yyyy-MM-dd').format(summary.asOfDate!) : stamp})',
       );
       AppToast.showSuccess('Excel ဖိုင်ထုတ်ပြီးပါပြီ ($fileName)');
     } catch (e) {

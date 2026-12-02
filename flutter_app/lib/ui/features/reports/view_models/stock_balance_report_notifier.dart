@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import '../../../../data/mock/mock_products.dart';
 import '../../../../data/repositories/branch_repository.dart';
+import '../../../../data/repositories/report_repository.dart';
 import '../../inventory/view_models/inventory_notifier.dart';
 import '../../purchases/view_models/vendor_notifier.dart';
 import '../../settings/view_models/category_notifier.dart';
@@ -30,21 +32,38 @@ class StockBalanceFilterState {
     this.branchId = 'all',
     this.statusFilter = StockBalanceStatusFilter.all,
     this.searchQuery = '',
+    this.asOfDate,
   });
 
   final String branchId;
   final StockBalanceStatusFilter statusFilter;
   final String searchQuery;
+  /// `null` means live/today; non-null means historical balance as of end-of-day (23:59) of that date.
+  final DateTime? asOfDate;
+
+  bool get isHistorical {
+    if (asOfDate == null) return false;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final selected = DateTime(asOfDate!.year, asOfDate!.month, asOfDate!.day);
+    return selected.isBefore(today);
+  }
+
+  String? get asOfDateKey =>
+      isHistorical ? DateFormat('yyyy-MM-dd').format(asOfDate!) : null;
 
   StockBalanceFilterState copyWith({
     String? branchId,
     StockBalanceStatusFilter? statusFilter,
     String? searchQuery,
+    DateTime? asOfDate,
+    bool clearAsOfDate = false,
   }) {
     return StockBalanceFilterState(
       branchId: branchId ?? this.branchId,
       statusFilter: statusFilter ?? this.statusFilter,
       searchQuery: searchQuery ?? this.searchQuery,
+      asOfDate: clearAsOfDate ? null : (asOfDate ?? this.asOfDate),
     );
   }
 }
@@ -61,6 +80,21 @@ class StockBalanceFilterNotifier extends Notifier<StockBalanceFilterState> {
 
   void setSearchQuery(String query) =>
       state = state.copyWith(searchQuery: query);
+
+  void setAsOfDate(DateTime? date) {
+    if (date == null) {
+      state = state.copyWith(clearAsOfDate: true);
+      return;
+    }
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final normalized = DateTime(date.year, date.month, date.day);
+    if (!normalized.isBefore(today)) {
+      state = state.copyWith(clearAsOfDate: true);
+    } else {
+      state = state.copyWith(asOfDate: normalized);
+    }
+  }
 }
 
 final stockBalanceFilterProvider =
@@ -100,6 +134,8 @@ class StockBalanceSummary {
     required this.outOfStockCount,
     required this.totalPieceUnits,
     required this.totalKgWeight,
+    this.asOfDate,
+    this.isLoadingHistorical = false,
   });
 
   final Map<String, String> branches;
@@ -110,15 +146,70 @@ class StockBalanceSummary {
   final int outOfStockCount;
   final double totalPieceUnits;
   final double totalKgWeight;
+  final DateTime? asOfDate;
+  final bool isLoadingHistorical;
 
   int get totalSkus => items.length;
 }
+
+class HistoricalStockSnapshot {
+  const HistoricalStockSnapshot({
+    required this.asOfDate,
+    required this.exactStocks,
+    required this.approxStocks,
+  });
+
+  final String asOfDate;
+  final Map<String, double> exactStocks;
+  final Map<String, int> approxStocks;
+}
+
+final stockBalanceAsOfProvider =
+    FutureProvider.family<HistoricalStockSnapshot?, String>((ref, dateKey) async {
+  final repo = ref.watch(reportRepositoryProvider);
+  final res = await repo.getStockBalanceAsOf(asOfDate: dateKey);
+  final rawItems = res['items'];
+  if (rawItems is! List) return null;
+
+  final exact = <String, double>{};
+  final approx = <String, int>{};
+  for (final row in rawItems) {
+    if (row is! Map) continue;
+    final rawBranchId = row['branch_id']?.toString() ?? '';
+    final productId = row['product_id']?.toString() ?? '';
+    if (rawBranchId.isEmpty || productId.isEmpty) continue;
+    final bKey = normalizeBranchId(rawBranchId);
+    final qty = (row['stock_quantity'] is num)
+        ? (row['stock_quantity'] as num).toDouble()
+        : double.tryParse(row['stock_quantity']?.toString() ?? '') ?? 0.0;
+    final approxQty = (row['approximate_quantity'] is num)
+        ? (row['approximate_quantity'] as num).round()
+        : int.tryParse(row['approximate_quantity']?.toString() ?? '') ?? 0;
+
+    exact['$bKey:$productId'] = qty;
+    exact['$rawBranchId:$productId'] = qty;
+    approx['$bKey:$productId'] = approxQty;
+    approx['$rawBranchId:$productId'] = approxQty;
+  }
+
+  return HistoricalStockSnapshot(
+    asOfDate: dateKey,
+    exactStocks: exact,
+    approxStocks: approx,
+  );
+});
 
 final stockBalanceReportProvider = Provider<StockBalanceSummary>((ref) {
   final branches = ref.watch(branchesProvider);
   final catalog = ref.watch(catalogProvider);
   final inventory = ref.watch(inventoryProvider);
   final filter = ref.watch(stockBalanceFilterProvider);
+  final dateKey = filter.asOfDateKey;
+  final historicalAsync = dateKey != null
+      ? ref.watch(stockBalanceAsOfProvider(dateKey))
+      : null;
+  final historicalSnapshot = historicalAsync?.valueOrNull;
+  final isLoadingHistorical = historicalAsync?.isLoading ?? false;
   final productFilter = ref.watch(stockBalanceProductFilterProvider);
   final categories = ref.watch(categoryNotifierProvider);
   final origins = ref.watch(activePlantOriginsProvider);
@@ -169,8 +260,13 @@ final stockBalanceReportProvider = Provider<StockBalanceSummary>((ref) {
     var allBranchesApprox = 0;
 
     for (final bKey in activeBranches.keys) {
-      final qty = inventory.getExactStock(bKey, product.id);
-      final approx = inventory.getApproxStock(bKey, product.id);
+      final key = '$bKey:${product.id}';
+      final qty = historicalSnapshot != null
+          ? (historicalSnapshot.exactStocks[key] ?? 0.0)
+          : inventory.getExactStock(bKey, product.id);
+      final approx = historicalSnapshot != null
+          ? (historicalSnapshot.approxStocks[key] ?? 0)
+          : inventory.getApproxStock(bKey, product.id);
       branchStocks[bKey] = qty;
       branchApproxStocks[bKey] = approx;
       allBranchesTotal += qty;
@@ -243,5 +339,7 @@ final stockBalanceReportProvider = Provider<StockBalanceSummary>((ref) {
     outOfStockCount: outOfStockCount,
     totalPieceUnits: totalPieces,
     totalKgWeight: totalKg,
+    asOfDate: filter.isHistorical ? filter.asOfDate : null,
+    isLoadingHistorical: isLoadingHistorical,
   );
 });

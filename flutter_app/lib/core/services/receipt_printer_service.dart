@@ -182,10 +182,6 @@ class ReceiptPrinterService {
       _cleanAscii(transaction.branchName, fallback: 'Main Branch'),
       styles: const PosStyles(align: PosAlign.center, bold: true),
     );
-    bytes += generator.text(
-      'Tel: +95 9 123 456 789 / +95 9 987 654 321',
-      styles: const PosStyles(align: PosAlign.center),
-    );
     bytes += generator.hr(ch: '=');
 
     // Meta details

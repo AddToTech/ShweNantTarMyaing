@@ -135,8 +135,14 @@ class VendorNotifier extends Notifier<List<Vendor>> {
     }
   }
 
-  void deleteVendor(String vendorId) {
-    state = state.where((v) => v.id != vendorId).toList();
+  Future<bool> deleteVendor(String vendorId) async {
+    try {
+      await ref.read(vendorRepositoryProvider).deleteVendor(vendorId);
+      state = state.where((v) => v.id != vendorId).toList();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 }
 

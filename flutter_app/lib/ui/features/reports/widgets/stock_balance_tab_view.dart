@@ -33,6 +33,21 @@ class _StockBalanceTabViewState extends ConsumerState<StockBalanceTabView> {
     return p.isKgProduct ? '$formatted Kg' : '$formatted ခု';
   }
 
+  Future<void> _pickBalanceDate(
+      BuildContext context, StockBalanceFilterState filter) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: filter.asOfDate ?? now,
+      firstDate: DateTime(2024, 1, 1),
+      lastDate: now,
+      helpText: 'Balance Date ရွေးချယ်ပါ (ထိုနေ့ကုန် 23:59 အထိ လက်ကျန်)',
+    );
+    if (picked != null && mounted) {
+      ref.read(stockBalanceFilterProvider.notifier).setAsOfDate(picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final currencyFmt = NumberFormat('#,###');
@@ -197,9 +212,81 @@ class _StockBalanceTabViewState extends ConsumerState<StockBalanceTabView> {
 
                 const SizedBox(width: 12),
 
+                // Balance Date (As-of Date) Picker
+                Container(
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: filter.isHistorical
+                        ? AppColors.primary.withValues(alpha: 0.14)
+                        : AppColors.surfaceVariant,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: filter.isHistorical
+                          ? AppColors.primary.withValues(alpha: 0.6)
+                          : AppColors.border,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => _pickBalanceDate(context, filter),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.event_note_rounded,
+                                size: 15,
+                                color: filter.isHistorical
+                                    ? AppColors.primaryLight
+                                    : AppColors.textMuted,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                filter.isHistorical
+                                    ? 'Balance: ${DateFormat('yyyy-MM-dd').format(filter.asOfDate!)}'
+                                    : 'Balance: ယနေ့ (Today)',
+                                style: TextStyle(
+                                  color: filter.isHistorical
+                                      ? AppColors.primaryLight
+                                      : AppColors.textPrimary,
+                                  fontSize: 12,
+                                  fontWeight: filter.isHistorical
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (filter.isHistorical)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => ref
+                              .read(stockBalanceFilterProvider.notifier)
+                              .setAsOfDate(null),
+                          child: const Padding(
+                            padding: EdgeInsets.only(right: 8, left: 2),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 14,
+                              color: AppColors.primaryLight,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(width: 12),
+
                 // Export Excel Button
                 OutlinedButton.icon(
-                  onPressed: _isExporting
+                  onPressed: (_isExporting || summary.isLoadingHistorical)
                       ? null
                       : () async {
                           setState(() => _isExporting = true);
@@ -245,6 +332,12 @@ class _StockBalanceTabViewState extends ConsumerState<StockBalanceTabView> {
         ReportProductCategoryFilterBar(
           filterProvider: stockBalanceProductFilterProvider,
         ),
+
+        if (summary.isLoadingHistorical)
+          const LinearProgressIndicator(
+            minHeight: 2,
+            color: AppColors.primary,
+          ),
 
         // ── Data Table Header ───────────────────────────────────
         Container(

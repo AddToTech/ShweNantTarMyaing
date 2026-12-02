@@ -68,5 +68,10 @@ class VendorRepository {
   Future<void> toggleVendor(String id) async {
     await _apiClient.patch('/vendors/$id/toggle');
   }
+
+  /// Delete vendor
+  Future<void> deleteVendor(String id) async {
+    await _apiClient.delete('/vendors/$id');
+  }
 }
 

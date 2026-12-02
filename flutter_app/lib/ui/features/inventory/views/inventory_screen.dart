@@ -332,7 +332,14 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
 
     // Summary metrics
     final totalSkus = filtered.length;
-    final totalUnits = filtered.fold(0, (sum, i) => sum + i.stock);
+    final inStockSkus = filtered.where((i) => i.displayStock > 0).length;
+    final outOfStockCount = filtered.where((i) => i.isOutOfStock).length;
+    final totalPieceUnits = filtered
+        .where((i) => !i.product.isKgProduct)
+        .fold(0.0, (sum, i) => sum + i.displayStock);
+    final totalKgWeight = filtered
+        .where((i) => i.product.isKgProduct)
+        .fold(0.0, (sum, i) => sum + i.displayStock);
     final totalValuation = filtered.fold(0.0, (sum, i) => sum + (i.displayStock * i.product.costPrice));
     final lowStockCount = filtered.where((i) => i.isLowStock).length;
 
@@ -521,20 +528,13 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                 setState(() => _selectedOriginFilter = origin),
           ),
 
-          // ── Stat Summary Strip ────────────────────────────────
+          // ── Action Strip ──────────────────────────────────────
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
             color: AppColors.surface,
             child: Row(
               children: [
-                Expanded(
-                  child: Text(
-                    'အမျိုးအမည်: $totalSkus မျိုး  •  စုစုပေါင်း: $totalUnits ခု  •  တန်ဖိုး: ${currencyFmt.format(totalValuation)} ကျပ်',
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 8),
+                const Spacer(),
                 ElevatedButton.icon(
                   onPressed: () => AddProductDialog.show(context),
                   icon: const Icon(Icons.add_rounded, size: 16),
@@ -791,8 +791,96 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                   ),
             ),
           ),
+
+          // ── Bottom Summary Footer ─────────────────────────────
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            decoration: BoxDecoration(
+              color: AppColors.navRailBg,
+              border: Border(top: BorderSide(color: AppColors.border)),
+            ),
+            child: Row(
+              children: [
+                Text(
+                  'စုစုပေါင်း စာရင်း: $totalSkus မျိုး',
+                  style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _footerMetric(
+                            label: 'လက်ကျန်ရှိ (In Stock)',
+                            value: '$inStockSkus မျိုး',
+                            color: AppColors.success,
+                          ),
+                          const SizedBox(width: 24),
+                          _footerMetric(
+                            label: 'ပစ္စည်းပြတ် (Out)',
+                            value: '$outOfStockCount မျိုး',
+                            color: AppColors.error,
+                          ),
+                          const SizedBox(width: 24),
+                          _footerMetric(
+                            label: 'စုစုပေါင်း လက်ကျန်',
+                            value: totalKgWeight > 0
+                                ? '${currencyFmt.format(totalPieceUnits.round())} ခု · ${MockProduct.formatQty(totalKgWeight)} Kg'
+                                : '${currencyFmt.format(totalPieceUnits.round())} ခု',
+                            color: AppColors.primaryLight,
+                          ),
+                          const SizedBox(width: 24),
+                          _footerMetric(
+                            label: 'စုစုပေါင်း တန်ဖိုး (အရင်း)',
+                            value: '${currencyFmt.format(totalValuation)} ကျပ်',
+                            color: AppColors.accent,
+                            isLarge: true,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _footerMetric({
+    required String label,
+    required String value,
+    required Color color,
+    bool isLarge = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: TextStyle(color: AppColors.textMuted, fontSize: 10.5),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: isLarge ? 14 : 13,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+      ],
     );
   }
 }
